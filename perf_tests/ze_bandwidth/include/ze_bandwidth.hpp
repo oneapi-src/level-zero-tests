@@ -213,11 +213,15 @@ private:
   void print_results(size_t buffer_size, long double total_bandwidth,
                      long double total_latency, std::string direction_string,
                      const char *extra_label = nullptr,
-                     long double extra_value = 0.0L);
+                     long double extra_value = 0.0L,
+                     const char *direction_label = nullptr);
   void write_results(size_t buffer_size, long double total_bandwidth,
                      long double total_latency,
                      const std::string &direction_string,
-                     const char *extra_label, long double extra_value);
+                     const char *extra_label, long double extra_value,
+                     const char *direction_label);
+  void print_split_directions(size_t bytes_moved, long double time_nsec,
+                              const std::string &direction_string);
   void skip_results(size_t buffer_size, const std::string &direction_string);
   void print_sample_medians(void);
   uint32_t sample_warmup(uint32_t sample) const {
@@ -268,13 +272,14 @@ private:
     size_t buffer_size;
     std::string direction_string;
     const char *extra_label;
+    std::string direction_label;
     std::vector<long double> bandwidth;
     std::vector<long double> latency;
     std::vector<long double> extra;
   };
   std::vector<SampleRow> sample_rows{};
   SampleRow &sample_row(size_t buffer_size, const std::string &direction_string,
-                        const char *extra_label);
+                        const char *extra_label, const char *direction_label);
 
   // One bundle per device: a copy is issued on the queue of the device that
   // owns the memory, so verification works for any device in -d, not only 0.

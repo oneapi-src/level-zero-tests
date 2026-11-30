@@ -578,14 +578,16 @@ void ZeBandwidth::print_results(size_t buffer_size, long double total_bandwidth,
                                 long double total_latency,
                                 std::string direction_string,
                                 const char *extra_label,
-                                long double extra_value) {
+                                long double extra_value,
+                                const char *direction_label) {
   if (number_samples <= 1) {
     write_results(buffer_size, total_bandwidth, total_latency, direction_string,
-                  extra_label, extra_value);
+                  extra_label, extra_value, direction_label);
     return;
   }
 
-  SampleRow &row = sample_row(buffer_size, direction_string, extra_label);
+  SampleRow &row =
+      sample_row(buffer_size, direction_string, extra_label, direction_label);
   row.bandwidth.push_back(total_bandwidth);
   row.latency.push_back(total_latency);
   row.extra.push_back(extra_value);
@@ -599,21 +601,23 @@ void ZeBandwidth::print_results(size_t buffer_size, long double total_bandwidth,
 void ZeBandwidth::skip_results(size_t buffer_size,
                                const std::string &direction_string) {
   if (number_samples > 1) {
-    sample_row(buffer_size, direction_string, nullptr);
+    sample_row(buffer_size, direction_string, nullptr, nullptr);
   }
 }
 
 ZeBandwidth::SampleRow &
 ZeBandwidth::sample_row(size_t buffer_size, const std::string &direction_string,
-                        const char *extra_label) {
+                        const char *extra_label, const char *direction_label) {
+  const std::string label = (direction_label != nullptr) ? direction_label : "";
   auto row = std::find_if(
       sample_rows.begin(), sample_rows.end(), [&](const SampleRow &candidate) {
         return candidate.buffer_size == buffer_size &&
-               candidate.direction_string == direction_string;
+               candidate.direction_string == direction_string &&
+               candidate.direction_label == label;
       });
   if (row == sample_rows.end()) {
     sample_rows.push_back(
-        {buffer_size, direction_string, extra_label, {}, {}, {}});
+        {buffer_size, direction_string, extra_label, label, {}, {}, {}});
     return sample_rows.back();
   }
   if (row->extra_label == nullptr) {
@@ -635,7 +639,9 @@ void ZeBandwidth::print_sample_medians(void) {
       continue;
     }
     write_results(row.buffer_size, median(row.bandwidth), median(row.latency),
-                  row.direction_string, row.extra_label, median(row.extra));
+                  row.direction_string, row.extra_label, median(row.extra),
+                  row.direction_label.empty() ? nullptr
+                                              : row.direction_label.c_str());
   }
   sample_rows.clear();
 }
@@ -644,7 +650,8 @@ void ZeBandwidth::write_results(size_t buffer_size, long double total_bandwidth,
                                 long double total_latency,
                                 const std::string &direction_string,
                                 const char *extra_label,
-                                long double extra_value) {
+                                long double extra_value,
+                                const char *direction_label) {
   if (csv_output) {
     std::cout << buffer_size << "," << std::setprecision(6) << total_bandwidth
               << "," << std::setprecision(2) << total_latency;
@@ -654,6 +661,8 @@ void ZeBandwidth::write_results(size_t buffer_size, long double total_bandwidth,
       std::cout << ",";
       if (extra_label != nullptr) {
         std::cout << std::setprecision(3) << extra_value;
+      } else if (direction_label != nullptr) {
+        std::cout << direction_label;
       }
     }
     std::cout << std::endl;
@@ -665,6 +674,9 @@ void ZeBandwidth::write_results(size_t buffer_size, long double total_bandwidth,
     if (extra_label != nullptr) {
       std::cout << "  " << extra_label << " = " << std::setprecision(3)
                 << extra_value;
+    }
+    if (direction_label != nullptr) {
+      std::cout << "  " << direction_label;
     }
     std::cout << std::endl;
   }

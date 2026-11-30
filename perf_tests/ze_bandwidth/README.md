@@ -42,7 +42,8 @@ To use command line option features:
       bidir_d2h                        both directions, report Device-to-Host only
       h2d_kernel                       Host-to-Device driven by a compute kernel
       d2h_kernel                       Device-to-Host driven by a compute kernel
-      bidir_kernel                     both directions through a single kernel
+      bidir_kernel                     both directions through a single kernel,
+                                       aggregate then one line per direction
       all_to_host                      Device-to-Host on one device while every
                                        other device interferes, per device
       host_to_all                      Host-to-Device on one device while every
@@ -51,7 +52,8 @@ To use command line option features:
       host_to_all_bidir                as host_to_all, with bidirectional traffic
       all_to_host_kernel               kernel driven variants of the above;
       host_to_all_kernel               these default to every device, override
-      host_to_all_bidir_kernel         with -d
+      host_to_all_bidir_kernel         with -d; it also covers the
+                                       all_to_host direction, see below
                             [default:  h2d and d2h]
   -v                       enable verification
                             [default:  disabled]
@@ -279,10 +281,27 @@ EUs on a part that exposes a single compute engine.
 
 Notes on interpreting `bidir_kernel`:
 
-* The reported bandwidth is the **aggregate** of both directions; each direction
-  carries half of it.
-* Only an aggregate figure exists. A single dispatch yields a single pair of
-  timestamps, so the two directions cannot be separated.
+* The first line of each device is the **aggregate** of both directions. It is
+  followed by one line per direction, labelled `Host->Device` and
+  `Device->Host`, each with the bytes that direction moved:
+
+  ```
+  ./ze_bandwidth -t bidir_kernel -s 536870912 --useEvents --h2dEngine ccs0
+  	[Device 0  536870912]:  BW = 81.685386 GBPS  Latency =   6572.42 usec
+  	[Device 0  268435456]:  BW = 40.842693 GBPS  Latency =   6572.42 usec  Host->Device
+  	[Device 0  268435456]:  BW = 40.842693 GBPS  Latency =   6572.42 usec  Device->Host
+  ```
+
+  Compare a per direction figure of another tool against these lines, not
+  against the aggregate, which is about twice as large.
+* A single dispatch yields a single pair of timestamps, so each direction is its
+  own bytes divided by the time of the whole kernel. The directions alternate
+  every stripe across the work items, so they run at the same time, but a
+  direction that finished early would not show on its own line.
+* Transfers are a whole number of stripe pairs, so the two directions move the
+  same number of bytes, half of the aggregate each.
+* With `--csv` these tests add a `Direction` column: empty on the aggregate
+  row, `Host->Device` or `Device->Host` on the others.
 * Transfer sizes are rounded down to a whole number of stripe pairs, and sizes
   below one stripe pair (1024 bytes) are skipped with a message naming the size.
   The size printed on each result line is the number of bytes actually moved.
@@ -309,12 +328,15 @@ direction, on the measured device and on every interfering device.
 
 The `_kernel` variants drive the same topologies with a compute kernel instead
 of a copy engine. `host_to_all_bidir_kernel` uses the split direction kernel,
-so each device needs only one queue and one buffer pair, and the reported
-figure is the aggregate of both directions.
+so each device needs only one queue and one buffer pair. As for
+`bidir_kernel`, each device prints the aggregate of both directions followed
+by its `Host->Device` and `Device->Host` lines.
 
 There is deliberately no `all_to_host_bidir_kernel`. The split direction kernel
 is symmetric, so it would have been the same measurement under a second name;
-passing that token reports where it went rather than silently aliasing it.
+passing that token reports where it went rather than silently aliasing it. Use
+`host_to_all_bidir_kernel` for it: its `Device->Host` line is the device to
+host direction of a bidirectional kernel run on every device.
 
 The measured direction runs on the engine named for it, so `all_to_host*` takes
 its engine from `--d2hEngine` and `host_to_all*` from `--h2dEngine`. The

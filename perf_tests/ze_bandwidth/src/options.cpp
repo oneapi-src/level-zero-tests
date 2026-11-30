@@ -33,7 +33,8 @@ static const char *usage_str = R"HELP(
       h2d_kernel                       Host-to-Device driven by a compute kernel
       d2h_kernel                       Device-to-Host driven by a compute kernel
       bidir_kernel                     bidirectional through a single kernel that 
-                                       alternates direction across stripes
+                                       alternates direction across stripes,
+                                       aggregate then one line per direction
       all_to_host                      Device-to-Host on one device while every 
                                        other device interferes, reported per device
       host_to_all                      Host-to-Device on one device while every 
@@ -43,7 +44,9 @@ static const char *usage_str = R"HELP(
       all_to_host_kernel               kernel driven variants of the above;
       host_to_all_kernel               these default to every device, override
       host_to_all_bidir_kernel         with -d. the split kernel is symmetric,
-                                       so there is no all_to_host variant of it
+                                       so there is no all_to_host variant of it:
+                                       host_to_all_bidir_kernel reports both
+                                       directions, aggregate and each one
   -v                       enable verification
                             [default:  disabled]
   -i                       set number of iterations per transfer

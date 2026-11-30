@@ -133,8 +133,9 @@ void ZeBandwidth::test_all_host(void) {
             "interfering traffic at the same time."
          << std::endl;
   if (split_kernel) {
-    info() << "Reported bandwidth is the aggregate of both directions on the "
-              "measured device."
+    info() << "The first line of each device is the aggregate of both "
+              "directions on the measured device, followed by one line per "
+              "direction."
            << std::endl;
   }
   if (host_buffers_from == host_buffer_source::per_device_context) {
@@ -157,7 +158,9 @@ void ZeBandwidth::test_all_host(void) {
   const bool report_coverage = second_queue && use_event_timer;
 
   if (csv_output) {
-    print_csv_header(report_coverage ? "Coverage" : nullptr);
+    print_csv_header(report_coverage ? "Coverage"
+                     : split_kernel  ? "Direction"
+                                     : nullptr);
   }
 
   for (auto size : transfer_size) {
@@ -348,6 +351,10 @@ void ZeBandwidth::test_all_host(void) {
         print_results(measured_bytes, total_bandwidth, total_latency,
                       "\t[Device " + std::to_string(target) + " ",
                       report_coverage ? "coverage" : nullptr, coverage);
+        if (split_kernel) {
+          print_split_directions(measured_bytes, measured_nsec[sample],
+                                 "\t[Device " + std::to_string(target) + " ");
+        }
         if (report_coverage && coverage < 0.95L) {
           std::cerr << "\tWARNING: the measured copy was contended by the "
                        "opposite direction for only "
@@ -360,6 +367,6 @@ void ZeBandwidth::test_all_host(void) {
 
   info() << "Measured direction: "
          << (source_is_host ? "Host->Device" : "Device->Host")
-         << (split_kernel ? " (aggregate of both directions)" : "")
+         << (split_kernel ? " (aggregate of both directions, then each)" : "")
          << std::endl;
 }

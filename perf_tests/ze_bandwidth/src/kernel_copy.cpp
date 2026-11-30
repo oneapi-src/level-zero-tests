@@ -577,10 +577,34 @@ void ZeBandwidth::test_device2host_kernel(void) {
 }
 
 //---------------------------------------------------------------------
-// Half of the buffer travels in each direction inside one kernel, so only an
-// aggregate figure exists: a single dispatch yields a single timestamp pair
-// and the two directions cannot be separated.
+// The split kernel moves a into b in even stripes and b into a in odd ones;
+// callers pass the host buffer as a. One dispatch yields one timestamp pair,
+// so each direction is its own bytes over the time of the whole kernel.
 //---------------------------------------------------------------------
+void ZeBandwidth::print_split_directions(size_t bytes_moved,
+                                         long double time_nsec,
+                                         const std::string &direction_string) {
+  const size_t stripe_bytes = stripe_elements * element_size;
+  const size_t pair_bytes = 2 * stripe_bytes;
+  const size_t host_to_device =
+      (bytes_moved / pair_bytes) * stripe_bytes +
+      std::min(bytes_moved % pair_bytes, stripe_bytes);
+  const size_t device_to_host = bytes_moved - host_to_device;
+
+  long double bandwidth = 0.0L;
+  long double latency = 0.0L;
+  calculate_metrics(
+      time_nsec, static_cast<long double>(host_to_device) * number_iterations,
+      bandwidth, latency);
+  print_results(host_to_device, bandwidth, latency, direction_string, nullptr,
+                0.0L, "Host->Device");
+  calculate_metrics(
+      time_nsec, static_cast<long double>(device_to_host) * number_iterations,
+      bandwidth, latency);
+  print_results(device_to_host, bandwidth, latency, direction_string, nullptr,
+                0.0L, "Device->Host");
+}
+
 void ZeBandwidth::test_bidir_kernel(void) {
   long double total_bandwidth = 0.0;
   long double total_latency = 0.0;
@@ -590,11 +614,11 @@ void ZeBandwidth::test_bidir_kernel(void) {
   info() << "BIDIRECTIONAL HOST-TO-DEVICE/DEVICE-TO-HOST BANDWIDTH AND "
             "LATENCY VIA A SINGLE SPLIT-DIRECTION KERNEL"
          << std::endl;
-  info() << "Reported bandwidth is the aggregate of both directions; each "
-            "direction carries half of it."
+  info() << "The first line of each device is the aggregate of both "
+            "directions, followed by one line per direction."
          << std::endl;
   if (csv_output) {
-    print_csv_header(nullptr);
+    print_csv_header("Direction");
   }
 
   for (auto size : transfer_size) {
@@ -650,6 +674,8 @@ void ZeBandwidth::test_bidir_kernel(void) {
                           total_bandwidth, total_latency);
         print_results(bytes_moved, total_bandwidth, total_latency,
                       "\t[Device " + std::to_string(device_id) + " ");
+        print_split_directions(bytes_moved, device_time_nsec,
+                               "\t[Device " + std::to_string(device_id) + " ");
       }
       print_sample_medians();
     }
