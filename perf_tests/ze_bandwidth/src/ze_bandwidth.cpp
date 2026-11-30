@@ -1524,11 +1524,44 @@ void ZeBandwidth::warn_if_directions_share_engine(
     return;
   }
 
+  if (copy_offload_hint(command_queue_group_ordinal)) {
+    std::cerr << "NOTE: both directions use " << engine_label
+              << ", so the driver decides which copy engines they run on;\n"
+                 "      --useEvents reports whether they overlapped.\n";
+    return;
+  }
+
   std::cerr << "WARNING: both directions were placed on " << engine_label
             << ", so they serialise and the reported figure is not full "
                "duplex.\n         Name a second engine to measure both "
                "directions at once, for example --h2dEngine=bcs0 "
                "--d2hEngine=ccs0.\n";
+}
+
+//---------------------------------------------------------------------
+// With the default engines, copies on compute command lists carry the copy
+// offload hint, so the driver may route them to copy engines. Named engines
+// run as named.
+//---------------------------------------------------------------------
+bool ZeBandwidth::copy_offload_hint(uint32_t ordinal) const {
+  return !any_kernel_test() && !enable_engine_names &&
+         !enable_fixed_ordinal_index &&
+         queue_is_ccs(queueProperties[ordinal].flags);
+}
+
+void ZeBandwidth::create_command_list(uint32_t device_id, uint32_t ordinal,
+                                      ze_command_list_handle_t *list) {
+  ze_command_list_desc_t command_list_description{};
+  command_list_description.stype = ZE_STRUCTURE_TYPE_COMMAND_LIST_DESC;
+  command_list_description.commandQueueGroupOrdinal = ordinal;
+  command_list_description.flags = ZE_COMMAND_LIST_FLAG_IN_ORDER;
+  if (copy_offload_hint(ordinal)) {
+    command_list_description.flags |= ZE_COMMAND_LIST_FLAG_COPY_OFFLOAD_HINT;
+  }
+
+  SUCCESS_OR_TERMINATE(zeCommandListCreate(benchmark->deviceContext(device_id),
+                                           benchmark->_devices[device_id],
+                                           &command_list_description, list));
 }
 
 void ZeBandwidth::validate_numeric_engines(uint32_t num_queue_groups) {
@@ -1749,12 +1782,19 @@ void ZeBandwidth::ze_bandwidth_query_engines() {
 
   validate_additional_devices();
 
-  const std::string h2d_label =
+  std::string h2d_label =
       engine_label(engines, command_queue_group_ordinal, command_queue_index);
-  const std::string d2h_label =
+  std::string d2h_label =
       engine_label(engines, command_queue_group_ordinal1, command_queue_index1);
 
   warn_if_directions_share_engine(h2d_label);
+
+  if (copy_offload_hint(command_queue_group_ordinal)) {
+    h2d_label += " with copy offload";
+  }
+  if (copy_offload_hint(command_queue_group_ordinal1)) {
+    d2h_label += " with copy offload";
+  }
 
   resolve_host_placement();
 
@@ -1822,22 +1862,30 @@ void ZeBandwidth::ze_bandwidth_query_engines() {
       benchmark->commandQueueCreate(device_id, command_queue_group_ordinal,
                                     command_queue_index,
                                     &command_queue[device_id]);
-      benchmark->commandListCreate(device_id, command_queue_group_ordinal,
-                                   &command_list[device_id]);
+      create_command_list(device_id, command_queue_group_ordinal,
+                          &command_list[device_id]);
 
       benchmark->commandQueueCreate(device_id, command_queue_group_ordinal1,
                                     command_queue_index1,
                                     &command_queue1[device_id]);
-      benchmark->commandListCreate(device_id, command_queue_group_ordinal1,
-                                   &command_list1[device_id]);
+      create_command_list(device_id, command_queue_group_ordinal1,
+                          &command_list1[device_id]);
     } else {
       ze_command_queue_desc_t command_queue_description{};
       command_queue_description.stype = ZE_STRUCTURE_TYPE_COMMAND_QUEUE_DESC;
       command_queue_description.pNext = nullptr;
       command_queue_description.ordinal = command_queue_group_ordinal;
       command_queue_description.index = command_queue_index;
-      command_queue_description.flags = ZE_COMMAND_QUEUE_FLAG_IN_ORDER;
       command_queue_description.mode = ZE_COMMAND_QUEUE_MODE_ASYNCHRONOUS;
+      const auto immediate_flags = [this](uint32_t ordinal) {
+        ze_command_queue_flags_t flags = ZE_COMMAND_QUEUE_FLAG_IN_ORDER;
+        if (copy_offload_hint(ordinal)) {
+          flags |= ZE_COMMAND_QUEUE_FLAG_COPY_OFFLOAD_HINT;
+        }
+        return flags;
+      };
+      command_queue_description.flags =
+          immediate_flags(command_queue_group_ordinal);
 
       SUCCESS_OR_TERMINATE(zeCommandListCreateImmediate(
           benchmark->deviceContext(device_id), benchmark->_devices[device_id],
@@ -1845,6 +1893,8 @@ void ZeBandwidth::ze_bandwidth_query_engines() {
 
       command_queue_description.ordinal = command_queue_group_ordinal1;
       command_queue_description.index = command_queue_index1;
+      command_queue_description.flags =
+          immediate_flags(command_queue_group_ordinal1);
       SUCCESS_OR_TERMINATE(zeCommandListCreateImmediate(
           benchmark->deviceContext(device_id), benchmark->_devices[device_id],
           &command_queue_description, &command_list1[device_id]));

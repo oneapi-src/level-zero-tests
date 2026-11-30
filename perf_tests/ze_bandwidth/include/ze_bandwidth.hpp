@@ -244,6 +244,9 @@ private:
   bool uses_two_engines(void) const;
   bool h2d_slot_needs_compute(void) const;
   bool d2h_slot_needs_compute(void) const;
+  bool copy_offload_hint(uint32_t ordinal) const;
+  void create_command_list(uint32_t device_id, uint32_t ordinal,
+                           ze_command_list_handle_t *list);
 
   bool csv_extra_column = false;
 

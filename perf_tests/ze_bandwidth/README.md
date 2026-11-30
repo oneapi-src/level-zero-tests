@@ -180,6 +180,25 @@ because a copy only queue group cannot run a kernel.
 
 All command lists are in-order, regular lists and `--immediate` lists alike.
 
+# Copy offload
+
+The copy tests create their command lists on a compute engine with the copy
+offload hint, `ZE_COMMAND_LIST_FLAG_COPY_OFFLOAD_HINT` for regular lists and
+`ZE_COMMAND_QUEUE_FLAG_COPY_OFFLOAD_HINT` for `--immediate` lists, both
+in-order. The hint lets the driver route the copies to copy engines; it is
+only a hint, and the driver may run a copy on the compute engine instead.
+The hint is used only with the default engines: both directions on the first
+engine of group 0, the compute engine on current GPUs. ze_bandwidth then prints
+`with copy offload` after the engine name. When an engine is selected with
+`--h2dEngine` / `--d2hEngine` or `-g` / `-n`, both directions run without the
+hint, on the engines as selected, so `--h2dEngine=ccs0` times copies on the
+compute engine. The kernel driven tests never use the hint.
+
+```
+ ./ze_bandwidth -t bidir_h2d --immediate --useEvents
+ ./ze_bandwidth -t bidir_h2d --immediate --useEvents --h2dEngine=bcs0 --d2hEngine=ccs0
+```
+
 # Bidirectional tests
 
 Both directions are enqueued behind a single event that the host signals once
@@ -215,12 +234,22 @@ are different:
   the two directions contend for one memory controller, so a value below the
   threshold is expected rather than a misconfiguration.
 
-The first case is easy to hit by accident, because both directions default to
-the same engine. It is therefore reported at start-up, before any measurement
-and whether or not `--useEvents` was passed:
+Both directions default to the same engine. With the default engines the copies
+carry the copy offload hint (see [Copy offload](#copy-offload)), so the driver
+decides which copy engines they run on, and ze_bandwidth prints a note at
+start-up instead:
 
 ```
-WARNING: both directions were placed on CCS0, so they serialise and the reported
+NOTE: both directions use CCS0, so the driver decides which copy engines they run on;
+      --useEvents reports whether they overlapped.
+```
+
+When both directions are placed on the same named engine, for example
+`--h2dEngine=bcs0 --d2hEngine=bcs0`, the placement is reported at start-up,
+before any measurement and whether or not `--useEvents` was passed:
+
+```
+WARNING: both directions were placed on BCS0, so they serialise and the reported
          figure is not full duplex.
          Name a second engine to measure both directions at once, for example
          --h2dEngine=bcs0 --d2hEngine=ccs0.
