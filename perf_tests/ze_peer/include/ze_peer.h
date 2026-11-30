@@ -334,6 +334,8 @@ public:
 
   static uint32_t number_iterations;
   static uint32_t number_samples;
+  static bool warm_up_iterations_set;
+  static uint32_t number_warm_up_iterations;
 
   // With --samples, the lines of every sample are kept and the median of
   // each line is printed after the last sample.
@@ -346,5 +348,7 @@ public:
   std::vector<sample_line_t> sample_lines;
   size_t sample_line_index = 0;
   uint32_t sample_index = 0;
-  uint32_t warm_up_iterations = number_iterations / 5;
+  uint32_t warm_up_iterations = warm_up_iterations_set
+                                    ? number_warm_up_iterations
+                                    : number_iterations / 5;
 };

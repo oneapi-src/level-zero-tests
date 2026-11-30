@@ -21,6 +21,9 @@ first compute engine in the device.
   -b                          run bidirectional mode. Default: Not set.
   -c                          run continuously until hitting CTRL+C. Default: Not set.
   -i                          number of iterations to run. Default: 50.
+  -w                          number of warmup iterations, run once per size before
+                              the first sample. -v runs no warmup and ignores -w.
+                              Default: -i / 5.
   --samples                   number of samples, each of -i iterations. Every result
                               line is the median of its own values in the samples, so
                               a total line is not recomputed from the other medians.
@@ -234,4 +237,14 @@ the two directions. A run with 512 MB copies, 16 copies per sample
 (`-i 16`) and the median of 3 samples (`--samples 3`):
 ```
 ./ze_peer -t transfer_bw -o write -s 0 -d 1 -z 536870912 -i 16 --samples 3 --useEvents
+```
+
+## Warmup
+
+`-w N` runs N untimed copies once for every size, before its first sample.
+The default is one fifth of `-i`. `-v` runs no warmup and one iteration,
+whatever `-w` is. A read of 512 MB, with 100 untimed copies and then 4
+samples of 16 copies each:
+```
+./ze_peer -t transfer_bw -o read -s 0 -d 1 -z 536870912 -i 16 --samples 4 -w 100 --useEvents
 ```

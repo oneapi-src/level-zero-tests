@@ -29,6 +29,9 @@ first compute engine in the device.
   -b                          run bidirectional mode. Default: Not set.
   -c                          run continuously until hitting CTRL+C. Default: Not set.
   -i                          number of iterations to run. Default: 50.
+  -w                          number of warmup iterations, run once per size before
+                              the first sample. -v runs no warmup and ignores -w.
+                              Default: -i / 5.
   --samples                   number of samples, each of -i iterations. Every result
                               line is the median of its own values in the samples, so
                               a total line is not recomputed from the other medians.
@@ -141,6 +144,8 @@ bool ZePeer::all_to_one = false;
 bool ZePeer::one_to_all = false;
 uint32_t ZePeer::number_iterations = 50;
 uint32_t ZePeer::number_samples = 1;
+bool ZePeer::warm_up_iterations_set = false;
+uint32_t ZePeer::number_warm_up_iterations = 0;
 
 const size_t max_elems = 268435456; /* 256 MB */
 
@@ -500,6 +505,16 @@ int main(int argc, char **argv) {
         exit(-1);
       }
       i++;
+    } else if ((strcmp(argv[i], "-w") == 0)) {
+      if ((i + 1) < argc &&
+          isdigit(static_cast<unsigned char>(argv[i + 1][0]))) {
+        ZePeer::number_warm_up_iterations = to_u32(argv[i + 1]);
+        ZePeer::warm_up_iterations_set = true;
+      } else {
+        std::cout << usage_str;
+        exit(-1);
+      }
+      i++;
     } else if ((strcmp(argv[i], "-t") == 0)) {
       if ((i + 1) >= argc) {
         std::cout << usage_str;
@@ -687,7 +702,7 @@ int main(int argc, char **argv) {
         queue_placement_set || ZePeer::parallel_divide_buffers) {
       std::cerr << "[ERROR] --all_to_one and --one_to_all run alone, with "
                    "immediate command lists, on all devices, bandwidth "
-                   "only. Options: -o, -z, -i, --samples, -c, -v, -u, "
+                   "only. Options: -o, -z, -i, -w, --samples, -c, -v, -u, "
                    "--kernel, --useEvents\n";
       exit(-1);
     }
