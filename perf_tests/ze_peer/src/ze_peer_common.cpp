@@ -75,12 +75,17 @@ ze_result_t ZePeer::try_copy(ze_command_list_handle_t command_list,
 
 static const char *copy_kernel_source_name = "ze_peer_benchmarks.cl";
 static const char *copy_kernel_name = "copy_peer";
+static const char *throttled_copy_kernel_name = "copy_peer_throttled";
 
 // 512 work-items per work-group, one work-group per subslice.
 static const uint32_t copy_kernel_preferred_group_size = 512;
 
-void ZePeer::create_copy_kernel(uint32_t device_id, size_t buffer_size) {
-  if (copy_kernels[device_id]) {
+// Tuned for copy_peer_throttled on CRI.
+static const uint32_t throttled_group_size = 64;
+static const uint32_t throttled_group_count = 44;
+
+void ZePeer::create_copy_module(uint32_t device_id, size_t buffer_size) {
+  if (copy_modules[device_id]) {
     return;
   }
 
@@ -100,9 +105,14 @@ void ZePeer::create_copy_kernel(uint32_t device_id, size_t buffer_size) {
   module_desc.format = ZE_MODULE_FORMAT_OCLC;
   module_desc.inputSize = source.size();
   module_desc.pInputModule = reinterpret_cast<const uint8_t *>(source.data());
-  module_desc.pBuildFlags = (buffer_size >= (size_t{1} << 32))
-                                ? "-ze-opt-greater-than-4GB-buffer-required"
-                                : "";
+  std::string build_flags;
+  if (buffer_size >= (size_t{1} << 32)) {
+    build_flags += "-ze-opt-greater-than-4GB-buffer-required ";
+  }
+  if (is_cri(device_id)) {
+    build_flags += "-DCOPY_PEER_THROTTLED";
+  }
+  module_desc.pBuildFlags = build_flags.c_str();
 
   ze_module_build_log_handle_t build_log = nullptr;
   const ze_result_t result = zeModuleCreate(
@@ -126,6 +136,13 @@ void ZePeer::create_copy_kernel(uint32_t device_id, size_t buffer_size) {
                  "a driver supporting that module format.\n";
     exit(1);
   }
+}
+
+void ZePeer::create_copy_kernel(uint32_t device_id, size_t buffer_size) {
+  if (copy_kernels[device_id]) {
+    return;
+  }
+  create_copy_module(device_id, buffer_size);
 
   ze_kernel_desc_t kernel_desc = {ZE_STRUCTURE_TYPE_KERNEL_DESC};
   kernel_desc.pKernelName = copy_kernel_name;
@@ -157,8 +174,42 @@ void ZePeer::create_copy_kernel(uint32_t device_id, size_t buffer_size) {
       copy_kernels[device_id], copy_kernel_group_size[device_id], 1, 1));
 }
 
+bool ZePeer::is_cri(uint32_t device_id) {
+  constexpr uint32_t intel_vendor_id = 0x8086;
+  // CRI device IDs, as in criDeviceIds of the compute runtime.
+  static const std::unordered_set<uint32_t> cri_device_ids = {
+      0x674C, 0x674D, 0x674E, 0x674F, 0x6750, 0x6751};
+  ze_device_properties_t properties = {ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES};
+  SUCCESS_OR_TERMINATE(
+      zeDeviceGetProperties(benchmark->_devices[device_id], &properties));
+  return properties.vendorId == intel_vendor_id &&
+         cri_device_ids.count(properties.deviceId) != 0;
+}
+
+void ZePeer::create_throttled_copy_kernel(uint32_t device_id,
+                                          size_t buffer_size) {
+  if (throttled_copy_kernels[device_id]) {
+    return;
+  }
+  create_copy_module(device_id, buffer_size);
+
+  ze_kernel_desc_t kernel_desc = {ZE_STRUCTURE_TYPE_KERNEL_DESC};
+  kernel_desc.pKernelName = throttled_copy_kernel_name;
+  SUCCESS_OR_TERMINATE(zeKernelCreate(copy_modules[device_id], &kernel_desc,
+                                      &throttled_copy_kernels[device_id]));
+  SUCCESS_OR_TERMINATE(zeKernelSetGroupSize(throttled_copy_kernels[device_id],
+                                            throttled_group_size, 1, 1));
+
+  static bool reported = false;
+  if (!reported) {
+    std::cout << "Bidirectional kernel writes on CRI use the "
+              << throttled_copy_kernel_name << " kernel\n";
+    reported = true;
+  }
+}
+
 void ZePeer::set_up_kernel_copy(uint32_t device_id, uint32_t queue_index,
-                                size_t buffer_size) {
+                                size_t buffer_size, bool two_way_peer_write) {
   if (!use_kernel) {
     return;
   }
@@ -168,7 +219,12 @@ void ZePeer::set_up_kernel_copy(uint32_t device_id, uint32_t queue_index,
               << " has none (see -q)\n";
     exit(1);
   }
-  create_copy_kernel(device_id, buffer_size);
+  throttled_kernel_copy[device_id] = two_way_peer_write && is_cri(device_id);
+  if (throttled_kernel_copy[device_id]) {
+    create_throttled_copy_kernel(device_id, buffer_size);
+  } else {
+    create_copy_kernel(device_id, buffer_size);
+  }
 }
 
 void ZePeer::append_copy(ze_command_list_handle_t command_list,
@@ -183,7 +239,9 @@ void ZePeer::append_copy(ze_command_list_handle_t command_list,
     return;
   }
 
-  ze_kernel_handle_t kernel = copy_kernels[device_id];
+  const bool throttled = throttled_kernel_copy[device_id];
+  ze_kernel_handle_t kernel =
+      throttled ? throttled_copy_kernels[device_id] : copy_kernels[device_id];
   const uint64_t size = buffer_size;
   SUCCESS_OR_TERMINATE(
       zeKernelSetArgumentValue(kernel, 0, sizeof(src_buffer), &src_buffer));
@@ -192,13 +250,15 @@ void ZePeer::append_copy(ze_command_list_handle_t command_list,
   SUCCESS_OR_TERMINATE(
       zeKernelSetArgumentValue(kernel, 2, sizeof(size), &size));
 
-  const size_t group_size = copy_kernel_group_size[device_id];
+  const size_t group_size =
+      throttled ? throttled_group_size : copy_kernel_group_size[device_id];
+  const size_t max_group_count =
+      throttled ? throttled_group_count : copy_kernel_group_count[device_id];
   const size_t elements = buffer_size / sizeof(uint32_t[4]);
   const size_t groups_needed =
       std::max<size_t>(1, (elements + group_size - 1) / group_size);
   ze_group_count_t group_count = {
-      static_cast<uint32_t>(
-          std::min<size_t>(copy_kernel_group_count[device_id], groups_needed)),
+      static_cast<uint32_t>(std::min<size_t>(max_group_count, groups_needed)),
       1, 1};
   SUCCESS_OR_TERMINATE(zeCommandListAppendLaunchKernel(
       command_list, kernel, &group_count, signal_event, num_wait_events,

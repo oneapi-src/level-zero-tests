@@ -78,6 +78,7 @@ first compute engine in the device.
                               buffers, instead of zeCommandListAppendMemoryCopy.
                               The kernel runs on the device that submits the copy:
                               read loads from the remote device, write stores to it.
+                              On CRI, bidirectional writes use a throttled kernel.
                               Needs an engine with compute capability (see -q).
                               Unidirectional, bidirectional, IPC, all to one and
                               one to all tests only.
@@ -192,6 +193,20 @@ and 1, 512 MB, on a compute engine, timed with GPU timestamps:
 ```
 ./ze_peer -t transfer_bw -o write -s 0 -d 1 -z 536870912 --kernel --useEvents
 ./ze_peer -t transfer_bw -o read -s 0 -d 1 -z 536870912 --kernel --useEvents
+```
+
+## Throttled kernel copy on CRI
+
+On CRI (device ID 0x674C to 0x6751), bidirectional (`-b`) `--kernel` writes,
+where both devices write to the memory of the other, use the
+`copy_peer_throttled` kernel from `ze_peer_benchmarks.cl` instead of
+`copy_peer`, at every size. After each 1 KB block per work-group, one
+work-item pauses the EU thread and the work-group waits on a barrier; the
+fixed launch of 44 work-groups of 64 work-items sets the write rate. Reads,
+unidirectional and IPC writes, and the all to one and one to all tests use
+`copy_peer`. ze_peer prints a line when it first uses the throttled kernel.
+```
+./ze_peer -t transfer_bw -o write -b -s 0 -d 1 -z 536870912 --kernel --useEvents
 ```
 
 ## Bidirectional results per direction

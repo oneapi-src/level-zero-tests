@@ -267,8 +267,10 @@ bool ZePeer::bidirectional_bandwidth_latency(peer_test_t test_type,
 
   size_t buffer_size = 0;
 
-  set_up_kernel_copy(local_device_id, queue_index, number_buffer_elements);
-  set_up_kernel_copy(remote_device_id, queue_index, number_buffer_elements);
+  set_up_kernel_copy(local_device_id, queue_index, number_buffer_elements,
+                     transfer_type == PEER_WRITE);
+  set_up_kernel_copy(remote_device_id, queue_index, number_buffer_elements,
+                     transfer_type == PEER_WRITE);
 
   std::vector<uint32_t> remote_device_ids = {remote_device_id};
   std::vector<uint32_t> local_device_ids = {local_device_id};

@@ -109,6 +109,7 @@ first compute engine in the device.
                               buffers, instead of zeCommandListAppendMemoryCopy.
                               The kernel runs on the device that submits the copy:
                               read loads from the remote device, write stores to it.
+                              On CRI, bidirectional writes use a throttled kernel.
                               Needs an engine with compute capability (see -q).
                               Unidirectional, bidirectional, IPC, all to one and
                               one to all tests only.
@@ -988,6 +989,8 @@ ZePeer::ZePeer(std::vector<uint32_t> &remote_device_ids,
   copy_kernels.resize(benchmark->_devices.size());
   copy_kernel_group_count.resize(benchmark->_devices.size());
   copy_kernel_group_size.resize(benchmark->_devices.size());
+  throttled_copy_kernels.resize(benchmark->_devices.size());
+  throttled_kernel_copy.resize(benchmark->_devices.size());
 
   ze_buffers.resize(benchmark->_devices.size());
   ze_src_buffers.resize(benchmark->_devices.size());
@@ -1080,6 +1083,11 @@ ZePeer::~ZePeer() {
     SUCCESS_OR_TERMINATE(zeEventPoolDestroy(event_pool));
   }
   for (auto kernel : copy_kernels) {
+    if (kernel) {
+      SUCCESS_OR_TERMINATE(zeKernelDestroy(kernel));
+    }
+  }
+  for (auto kernel : throttled_copy_kernels) {
     if (kernel) {
       SUCCESS_OR_TERMINATE(zeKernelDestroy(kernel));
     }

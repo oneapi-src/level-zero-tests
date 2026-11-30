@@ -19,6 +19,7 @@
 #include <vector>
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include "common.hpp"
 #include "ze_app.hpp"
@@ -165,10 +166,16 @@ public:
                    ze_event_handle_t signal_event, uint32_t num_wait_events,
                    ze_event_handle_t *wait_events);
 
+  bool is_cri(uint32_t device_id);
+
+  void create_copy_module(uint32_t device_id, size_t buffer_size);
+
   void create_copy_kernel(uint32_t device_id, size_t buffer_size);
 
+  void create_throttled_copy_kernel(uint32_t device_id, size_t buffer_size);
+
   void set_up_kernel_copy(uint32_t device_id, uint32_t queue_index,
-                          size_t buffer_size);
+                          size_t buffer_size, bool two_way_peer_write = false);
 
   void create_timestamp_event(uint32_t device_id,
                               ze_event_pool_handle_t &timestamp_pool,
@@ -307,6 +314,8 @@ public:
   std::vector<ze_kernel_handle_t> copy_kernels;
   std::vector<uint32_t> copy_kernel_group_count;
   std::vector<uint32_t> copy_kernel_group_size;
+  std::vector<ze_kernel_handle_t> throttled_copy_kernels;
+  std::vector<bool> throttled_kernel_copy;
   ze_ipc_mem_handle_t pIpcHandle = {};
 
   uint32_t device_count = 0;
