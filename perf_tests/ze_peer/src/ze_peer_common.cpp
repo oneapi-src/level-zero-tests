@@ -278,6 +278,13 @@ long double ZePeer::bandwidth_gbps(size_t buffer_size, long double time_us) {
   return data_gb / (time_us / 1e6);
 }
 
+// The last engine also copies the remainder of the division.
+size_t ZePeer::chunk_size(size_t buffer_size, size_t num_engines,
+                          size_t engine) {
+  const size_t chunk = buffer_size / num_engines;
+  return (engine + 1 == num_engines) ? buffer_size - engine * chunk : chunk;
+}
+
 void ZePeer::print_results(bool bidirectional, peer_test_t test_type,
                            size_t buffer_size, long double total_time_us) {
   long double total_time_usec =
@@ -585,4 +592,19 @@ bool ZePeer::validate_buffer_immediate(ze_command_list_handle_t command_list,
                                        char *host_buffer, size_t buffer_size) {
   return ZePeer::validate_buffer(command_list, nullptr, validate_buffer,
                                  dst_buffer, host_buffer, buffer_size);
+}
+
+// Prints the copy and the size that failed, after the first wrong byte.
+bool ZePeer::validate_copy(ze_command_list_handle_t command_list,
+                           ze_command_queue_handle_t command_queue,
+                           void *dst_buffer, size_t buffer_size,
+                           uint32_t src_device_id, uint32_t dst_device_id) {
+  if (validate_buffer(command_list, command_queue, ze_host_validate_buffer,
+                      dst_buffer, ze_host_buffer, buffer_size)) {
+    return true;
+  }
+  std::cout << "[FAIL] Data validation failed for Device( " << src_device_id
+            << " )->Device( " << dst_device_id << " ), " << buffer_size
+            << " B\n";
+  return false;
 }

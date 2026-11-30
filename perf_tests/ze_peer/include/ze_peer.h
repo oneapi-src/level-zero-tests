@@ -74,7 +74,7 @@ public:
       peer_test_t test_type, peer_transfer_t transfer_type,
       uint32_t remote_device_id, uint32_t local_device_id, size_t buffer_size);
 
-  void bandwidth_latency_parallel_to_single_target(
+  bool bandwidth_latency_parallel_to_single_target(
       peer_test_t test_type, peer_transfer_t transfer_type,
       size_t number_buffer_elements, uint32_t remote_device_id,
       uint32_t local_device_id);
@@ -123,13 +123,13 @@ public:
       std::vector<std::pair<uint32_t, uint32_t>> &pair_device_ids,
       size_t buffer_size, bool divide_buffers);
 
-  void bandwidth_latency_parallel_to_pair_targets(
+  bool bandwidth_latency_parallel_to_pair_targets(
       peer_test_t test_type, peer_transfer_t transfer_type,
       size_t number_buffer_elements,
       std::vector<std::pair<uint32_t, uint32_t>> &pair_device_ids,
       bool divide_buffers);
 
-  void bandwidth_latency_parallel_to_multiple_targets(
+  bool bandwidth_latency_parallel_to_multiple_targets(
       peer_test_t test_type, peer_transfer_t transfer_type,
       size_t number_buffer_elements, std::vector<uint32_t> &remote_device_ids,
       std::vector<uint32_t> &local_device_ids, bool divide_buffers);
@@ -138,12 +138,12 @@ public:
                             uint32_t one_device_id,
                             const std::vector<uint32_t> &all_device_ids);
 
-  void bandwidth_latency(peer_test_t test_type, peer_transfer_t transfer_type,
+  bool bandwidth_latency(peer_test_t test_type, peer_transfer_t transfer_type,
                          size_t number_buffer_elements,
                          uint32_t remote_device_id, uint32_t local_device_id,
                          uint32_t queue_index);
 
-  void bidirectional_bandwidth_latency(peer_test_t test_type,
+  bool bidirectional_bandwidth_latency(peer_test_t test_type,
                                        peer_transfer_t transfer_type,
                                        size_t number_buffer_elements,
                                        uint32_t dst_device_id,
@@ -218,6 +218,11 @@ public:
                                  char *validate_buffer, void *dst_buffer,
                                  char *host_buffer, size_t buffer_size);
 
+  bool validate_copy(ze_command_list_handle_t command_list,
+                     ze_command_queue_handle_t command_queue, void *dst_buffer,
+                     size_t buffer_size, uint32_t src_device_id,
+                     uint32_t dst_device_id);
+
   void check_sizes(size_t buffer_size,
                    const std::unordered_map<uint32_t, size_t> &device_buffers);
 
@@ -244,6 +249,9 @@ public:
   bool next_sample();
 
   static long double bandwidth_gbps(size_t buffer_size, long double time_us);
+
+  static size_t chunk_size(size_t buffer_size, size_t num_engines,
+                           size_t engine);
 
   void bidirectional_append_copies(uint32_t remote_device_id,
                                    uint32_t local_device_id,

@@ -173,19 +173,9 @@ void ZePeer::bandwidth_latency_ipc(peer_test_t test_type,
                      buffer_size, local_device_id);
       }
       if (validate_results) {
-        bool validated = false;
-        if (ZePeer::use_immediate_cmdlist) {
-          validated = validate_buffer_immediate(
-              command_list, ze_host_validate_buffer,
-              ze_buffers[local_device_id], ze_host_buffer, buffer_size);
-        } else {
-          validated = validate_buffer(
-              command_list, command_queue, ze_host_validate_buffer,
-              ze_buffers[local_device_id], ze_host_buffer, buffer_size);
-        }
-        if (!validated) {
-          std::cout << "[FAIL] Data validation failed for " << buffer_size
-                    << " B\n";
+        if (!validate_copy(command_list, command_queue,
+                           ze_buffers[local_device_id], buffer_size,
+                           remote_device_id, local_device_id)) {
           exit_code = 1;
         }
       }
@@ -217,19 +207,9 @@ void ZePeer::bandwidth_latency_ipc(peer_test_t test_type,
       exit_code = 1;
     } else if (transfer_type == PEER_WRITE) {
       if (validate_results) {
-        bool validated = false;
-        if (ZePeer::use_immediate_cmdlist) {
-          validated = validate_buffer_immediate(
-              command_list, ze_host_validate_buffer,
-              ze_buffers[local_device_id], ze_host_buffer, buffer_size);
-        } else {
-          validated = validate_buffer(
-              command_list, command_queue, ze_host_validate_buffer,
-              ze_buffers[local_device_id], ze_host_buffer, buffer_size);
-        }
-        if (!validated) {
-          std::cout << "[FAIL] Data validation failed for " << buffer_size
-                    << " B\n";
+        if (!validate_copy(command_list, command_queue,
+                           ze_buffers[local_device_id], buffer_size,
+                           remote_device_id, local_device_id)) {
           exit_code = 1;
         }
       }

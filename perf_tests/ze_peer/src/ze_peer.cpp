@@ -35,7 +35,8 @@ first compute engine in the device.
                               At most 1000. Not supported by the --parallel_* tests.
                               Default: 1.
   -z                          size to run in bytes. Default: 8 B to 268435456 (256 MB)
-  -v                          validate data (only 1 iteration is executed). Default: Not set.
+  -v                          validate data (only 1 iteration is executed). A mismatch
+                              makes ze_peer exit with 1. Default: Not set.
   -t                          type of transfer to measure
       transfer_bw             run transfer bandwidth test
       latency                 run latency test
@@ -317,13 +318,15 @@ bool run_ipc_test(size_t size_to_run, uint32_t remote_device_id,
   return passed;
 }
 
-void run_test(size_t size_to_run, std::vector<uint32_t> &remote_device_ids,
+bool run_test(size_t size_to_run, std::vector<uint32_t> &remote_device_ids,
               std::vector<uint32_t> &local_device_ids,
               std::vector<std::pair<uint32_t, uint32_t>> &pair_device_ids,
               std::vector<uint32_t> &queues, peer_test_t test_type,
               peer_transfer_t transfer_type) {
   print_results_header(remote_device_ids, local_device_ids, pair_device_ids,
                        test_type, transfer_type);
+
+  bool passed = true;
 
   for (size_t num_elems = 8; num_elems <= max_elems; num_elems *= 2) {
     if (size_to_run != 0) {
@@ -347,13 +350,17 @@ void run_test(size_t size_to_run, std::vector<uint32_t> &remote_device_ids,
         ZePeer::parallel_copy_to_pair_targets == false &&
         ZePeer::parallel_copy_to_single_target == false) {
       if (ZePeer::bidirectional) {
-        peer.bidirectional_bandwidth_latency(
-            test_type, transfer_type, num_elems, remote_device_ids.front(),
-            local_device_ids.front(), queues.front());
+        if (!peer.bidirectional_bandwidth_latency(
+                test_type, transfer_type, num_elems, remote_device_ids.front(),
+                local_device_ids.front(), queues.front())) {
+          passed = false;
+        }
       } else {
-        peer.bandwidth_latency(test_type, transfer_type, num_elems,
-                               remote_device_ids.front(),
-                               local_device_ids.front(), queues.front());
+        if (!peer.bandwidth_latency(test_type, transfer_type, num_elems,
+                                    remote_device_ids.front(),
+                                    local_device_ids.front(), queues.front())) {
+          passed = false;
+        }
       }
     } else {
       if (ZePeer::parallel_copy_to_multiple_targets) {
@@ -363,11 +370,13 @@ void run_test(size_t size_to_run, std::vector<uint32_t> &remote_device_ids,
               << "[ERROR] Number of engines passed with option -u needs to be "
               << "divisible by 2 for parallel_multiple_targets test when using"
               << "-l option\n";
-          return;
+          return false;
         }
-        peer.bandwidth_latency_parallel_to_multiple_targets(
-            test_type, transfer_type, num_elems, remote_device_ids,
-            local_device_ids, ZePeer::parallel_divide_buffers);
+        if (!peer.bandwidth_latency_parallel_to_multiple_targets(
+                test_type, transfer_type, num_elems, remote_device_ids,
+                local_device_ids, ZePeer::parallel_divide_buffers)) {
+          passed = false;
+        }
       } else if (ZePeer::parallel_copy_to_pair_targets) {
         if (ZePeer::parallel_divide_buffers && queues.size() != 1 &&
             queues.size() % 2) {
@@ -375,31 +384,35 @@ void run_test(size_t size_to_run, std::vector<uint32_t> &remote_device_ids,
               << "[ERROR] Number of engines passed with option -u needs to be "
               << "divisible by 2 for parallel_pair_targets test when using"
               << "-l option\n";
-          return;
+          return false;
         }
-        peer.bandwidth_latency_parallel_to_pair_targets(
-            test_type, transfer_type, num_elems, pair_device_ids,
-            ZePeer::parallel_divide_buffers);
+        if (!peer.bandwidth_latency_parallel_to_pair_targets(
+                test_type, transfer_type, num_elems, pair_device_ids,
+                ZePeer::parallel_divide_buffers)) {
+          passed = false;
+        }
       } else if (ZePeer::parallel_copy_to_single_target) {
         if (remote_device_ids.size() > 1) {
           std::cerr << "[ERROR] Number of dst devices needs to be one "
                     << "for parallel_single_target test\n";
-          return;
+          return false;
         }
         if (local_device_ids.size() > 1) {
           std::cerr << "[ERROR] Number of src devices needs to be one "
                     << "for parallel_single_target test\n";
-          return;
+          return false;
         }
         if (queues.size() != 1 && queues.size() % 2) {
           std::cerr
               << "[ERROR] Number of engines passed with option -u needs to be "
               << "divisible by 2 for parallel_single_target test\n";
-          return;
+          return false;
         }
-        peer.bandwidth_latency_parallel_to_single_target(
-            test_type, transfer_type, num_elems, remote_device_ids.front(),
-            local_device_ids.front());
+        if (!peer.bandwidth_latency_parallel_to_single_target(
+                test_type, transfer_type, num_elems, remote_device_ids.front(),
+                local_device_ids.front())) {
+          passed = false;
+        }
       }
     }
     if (size_to_run != 0) {
@@ -407,6 +420,7 @@ void run_test(size_t size_to_run, std::vector<uint32_t> &remote_device_ids,
     }
   }
   std::cout << std::endl;
+  return passed;
 }
 
 int main(int argc, char **argv) {
@@ -797,9 +811,12 @@ int main(int argc, char **argv) {
         }
         std::cout << "-----------------------------------------------------"
                      "---------------------------\n";
-        run_test(size_to_run, remote_device_ids, local_device_ids,
-                 pair_device_ids, queues, static_cast<peer_test_t>(test_type),
-                 static_cast<peer_transfer_t>(transfer_type));
+        if (!run_test(size_to_run, remote_device_ids, local_device_ids,
+                      pair_device_ids, queues,
+                      static_cast<peer_test_t>(test_type),
+                      static_cast<peer_transfer_t>(transfer_type))) {
+          tests_passed = false;
+        }
         std::cout << "-----------------------------------------------------"
                      "---------------------------\n";
       }
@@ -863,10 +880,12 @@ int main(int argc, char **argv) {
               std::vector<uint32_t> tmp_queues{
                   queues[current_queue_index %
                          static_cast<uint32_t>(queues.size())]};
-              run_test(size_to_run, tmp_remote_device_ids, tmp_local_device_ids,
-                       pair_device_ids, tmp_queues,
-                       static_cast<peer_test_t>(test_type),
-                       static_cast<peer_transfer_t>(transfer_type));
+              if (!run_test(size_to_run, tmp_remote_device_ids,
+                            tmp_local_device_ids, pair_device_ids, tmp_queues,
+                            static_cast<peer_test_t>(test_type),
+                            static_cast<peer_transfer_t>(transfer_type))) {
+                tests_passed = false;
+              }
             }
             std::cout << "-----------------------------------------------------"
                          "---------------------------\n";

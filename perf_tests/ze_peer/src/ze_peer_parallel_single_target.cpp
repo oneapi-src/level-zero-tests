@@ -1,6 +1,6 @@
 /*
  *
- * Copyright (C) 2019-2021 Intel Corporation
+ * Copyright (C) 2019-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  *
@@ -24,7 +24,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target(
           reinterpret_cast<void *>(
               reinterpret_cast<uint64_t>(ze_src_buffers[local_device_id]) +
               e * chunk),
-          chunk, nullptr, 1, &event));
+          chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
       SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
           ze_peer_devices[remote_device_id].engines[queues[e]].second,
           reinterpret_cast<void *>(
@@ -33,7 +33,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target(
           reinterpret_cast<void *>(
               reinterpret_cast<uint64_t>(ze_src_buffers[remote_device_id]) +
               e * chunk),
-          chunk, nullptr, 1, &event));
+          chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
     } else {
       SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
           ze_peer_devices[local_device_id].engines[queues[e]].second,
@@ -43,7 +43,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target(
           reinterpret_cast<void *>(
               reinterpret_cast<uint64_t>(ze_src_buffers[remote_device_id]) +
               e * chunk),
-          chunk, nullptr, 1, &event));
+          chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
       SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
           ze_peer_devices[remote_device_id].engines[queues[e]].second,
           reinterpret_cast<void *>(
@@ -52,7 +52,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target(
           reinterpret_cast<void *>(
               reinterpret_cast<uint64_t>(ze_src_buffers[local_device_id]) +
               e * chunk),
-          chunk, nullptr, 1, &event));
+          chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
     }
 
     SUCCESS_OR_TERMINATE(zeCommandListClose(
@@ -146,7 +146,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target_immediate(
             reinterpret_cast<void *>(
                 reinterpret_cast<uint64_t>(ze_src_buffers[local_device_id]) +
                 e * chunk),
-            chunk, nullptr, 1, &event));
+            chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
         SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
             ze_peer_devices[remote_device_id].engines[queues[e]].second,
             reinterpret_cast<void *>(
@@ -155,7 +155,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target_immediate(
             reinterpret_cast<void *>(
                 reinterpret_cast<uint64_t>(ze_src_buffers[remote_device_id]) +
                 e * chunk),
-            chunk, nullptr, 1, &event));
+            chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
       } else {
         SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
             ze_peer_devices[local_device_id].engines[queues[e]].second,
@@ -165,7 +165,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target_immediate(
             reinterpret_cast<void *>(
                 reinterpret_cast<uint64_t>(ze_src_buffers[remote_device_id]) +
                 e * chunk),
-            chunk, nullptr, 1, &event));
+            chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
         SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
             ze_peer_devices[remote_device_id].engines[queues[e]].second,
             reinterpret_cast<void *>(
@@ -174,7 +174,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target_immediate(
             reinterpret_cast<void *>(
                 reinterpret_cast<uint64_t>(ze_src_buffers[local_device_id]) +
                 e * chunk),
-            chunk, nullptr, 1, &event));
+            chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
       }
     }
 
@@ -204,7 +204,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target_immediate(
               reinterpret_cast<void *>(
                   reinterpret_cast<uint64_t>(ze_src_buffers[local_device_id]) +
                   e * chunk),
-              chunk, nullptr, 1, &event));
+              chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
           SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
               ze_peer_devices[remote_device_id].engines[queues[e]].second,
               reinterpret_cast<void *>(
@@ -213,7 +213,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target_immediate(
               reinterpret_cast<void *>(
                   reinterpret_cast<uint64_t>(ze_src_buffers[remote_device_id]) +
                   e * chunk),
-              chunk, nullptr, 1, &event));
+              chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
         } else {
           SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
               ze_peer_devices[local_device_id].engines[queues[e]].second,
@@ -223,7 +223,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target_immediate(
               reinterpret_cast<void *>(
                   reinterpret_cast<uint64_t>(ze_src_buffers[remote_device_id]) +
                   e * chunk),
-              chunk, nullptr, 1, &event));
+              chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
           SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
               ze_peer_devices[remote_device_id].engines[queues[e]].second,
               reinterpret_cast<void *>(
@@ -232,7 +232,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_single_target_immediate(
               reinterpret_cast<void *>(
                   reinterpret_cast<uint64_t>(ze_src_buffers[local_device_id]) +
                   e * chunk),
-              chunk, nullptr, 1, &event));
+              chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
         }
       }
 
@@ -278,7 +278,7 @@ void ZePeer::perform_parallel_copy_to_single_target(
                                  e * chunk),
         reinterpret_cast<void *>(reinterpret_cast<uint64_t>(src_buffer) +
                                  e * chunk),
-        chunk, nullptr, 1, &event));
+        chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
     SUCCESS_OR_TERMINATE(zeCommandListClose(
         ze_peer_devices[queue_device_id].engines[queues[e]].second));
   }
@@ -368,7 +368,7 @@ void ZePeer::perform_parallel_copy_to_single_target_immediate(
                                    e * chunk),
           reinterpret_cast<void *>(reinterpret_cast<uint64_t>(src_buffer) +
                                    e * chunk),
-          chunk, nullptr, 1, &event));
+          chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
     }
 
     SUCCESS_OR_TERMINATE(zeEventHostSignal(event));
@@ -391,7 +391,7 @@ void ZePeer::perform_parallel_copy_to_single_target_immediate(
                                      e * chunk),
             reinterpret_cast<void *>(reinterpret_cast<uint64_t>(src_buffer) +
                                      e * chunk),
-            chunk, nullptr, 1, &event));
+            chunk_size(buffer_size, num_engines, e), nullptr, 1, &event));
       }
 
       timer.start();
@@ -410,7 +410,7 @@ void ZePeer::perform_parallel_copy_to_single_target_immediate(
   } while (run_continuously);
 }
 
-void ZePeer::bandwidth_latency_parallel_to_single_target(
+bool ZePeer::bandwidth_latency_parallel_to_single_target(
     peer_test_t test_type, peer_transfer_t transfer_type,
     size_t number_buffer_elements, uint32_t remote_device_id,
     uint32_t local_device_id) {
@@ -446,6 +446,7 @@ void ZePeer::bandwidth_latency_parallel_to_single_target(
     }
   }
 
+  bool passed = true;
   if (validate_results) {
     ze_command_queue_handle_t command_queue =
         ze_peer_devices[local_device_id].engines[0].first;
@@ -453,17 +454,24 @@ void ZePeer::bandwidth_latency_parallel_to_single_target(
         ze_peer_devices[local_device_id].engines[0].second;
 
     void *dst_buffer = ze_dst_buffers[remote_device_id];
+    uint32_t src_device_id = local_device_id;
+    uint32_t dst_device_id = remote_device_id;
     if (transfer_type == PEER_READ) {
       dst_buffer = ze_dst_buffers[local_device_id];
+      std::swap(src_device_id, dst_device_id);
     }
-    if (ZePeer::use_immediate_cmdlist) {
-      validate_buffer_immediate(command_list, ze_host_validate_buffer,
-                                dst_buffer, ze_host_buffer, buffer_size);
-    } else {
-      validate_buffer(command_list, command_queue, ze_host_validate_buffer,
-                      dst_buffer, ze_host_buffer, buffer_size);
+    passed = validate_copy(command_list, command_queue, dst_buffer, buffer_size,
+                           src_device_id, dst_device_id);
+    if (bidirectional) {
+      std::swap(src_device_id, dst_device_id);
+      if (!validate_copy(command_list, command_queue,
+                         ze_dst_buffers[dst_device_id], buffer_size,
+                         src_device_id, dst_device_id)) {
+        passed = false;
+      }
     }
   }
 
   tear_down(remote_device_ids, local_device_ids);
+  return passed;
 }

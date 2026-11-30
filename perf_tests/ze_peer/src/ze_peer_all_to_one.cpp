@@ -132,9 +132,9 @@ bool ZePeer::bandwidth_all_to_one(peer_transfer_t transfer_type,
   bool passed = true;
   for (PeerCopy &copy : copies) {
     if (validate_results &&
-        !validate_buffer_immediate(
-            ze_peer_devices[copy.dst_device].engines[0].second,
-            ze_host_validate_buffer, copy.dst, ze_host_buffer, buffer_size)) {
+        !validate_copy(ze_peer_devices[copy.dst_device].engines[0].second,
+                       nullptr, copy.dst, buffer_size, copy.src_device,
+                       copy.dst_device)) {
       passed = false;
     }
     if (copy.timestamp_event) {

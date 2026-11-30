@@ -27,7 +27,8 @@ first compute engine in the device.
                               At most 1000. Not supported by the --parallel_* tests.
                               Default: 1.
   -z                          size to run in bytes. Default: 8 B to 268435456 (256 MB)
-  -v                          validate data (only 1 iteration is executed). Default: Not set.
+  -v                          validate data (only 1 iteration is executed). A mismatch
+                              makes ze_peer exit with 1. Default: Not set.
   -t                          type of transfer to measure
       transfer_bw             run transfer bandwidth test
       latency                 run latency test

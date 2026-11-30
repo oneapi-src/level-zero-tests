@@ -258,7 +258,7 @@ void ZePeer::bidirectional_perform_copy_immediate(
   }
 }
 
-void ZePeer::bidirectional_bandwidth_latency(peer_test_t test_type,
+bool ZePeer::bidirectional_bandwidth_latency(peer_test_t test_type,
                                              peer_transfer_t transfer_type,
                                              size_t number_buffer_elements,
                                              uint32_t remote_device_id,
@@ -288,30 +288,21 @@ void ZePeer::bidirectional_bandwidth_latency(peer_test_t test_type,
                                test_type, transfer_type, buffer_size);
   }
 
+  // Each device's destination holds the data of the other device.
+  bool passed = true;
   if (validate_results) {
-    if (ZePeer::use_immediate_cmdlist) {
-      validate_buffer_immediate(
-          ze_peer_devices[remote_device_id].engines[0].second,
-          ze_host_validate_buffer, ze_dst_buffers[remote_device_id],
-          ze_host_buffer, buffer_size);
-    } else {
-      validate_buffer(ze_peer_devices[remote_device_id].engines[0].second,
-                      ze_peer_devices[remote_device_id].engines[0].first,
-                      ze_host_validate_buffer, ze_dst_buffers[remote_device_id],
-                      ze_host_buffer, buffer_size);
-    }
-    if (ZePeer::use_immediate_cmdlist) {
-      validate_buffer_immediate(
-          ze_peer_devices[local_device_id].engines[0].second,
-          ze_host_validate_buffer, ze_dst_buffers[local_device_id],
-          ze_host_buffer, buffer_size);
-    } else {
-      validate_buffer(ze_peer_devices[local_device_id].engines[0].second,
-                      ze_peer_devices[local_device_id].engines[0].first,
-                      ze_host_validate_buffer, ze_dst_buffers[local_device_id],
-                      ze_host_buffer, buffer_size);
+    passed = validate_copy(ze_peer_devices[remote_device_id].engines[0].second,
+                           ze_peer_devices[remote_device_id].engines[0].first,
+                           ze_dst_buffers[remote_device_id], buffer_size,
+                           local_device_id, remote_device_id);
+    if (!validate_copy(ze_peer_devices[local_device_id].engines[0].second,
+                       ze_peer_devices[local_device_id].engines[0].first,
+                       ze_dst_buffers[local_device_id], buffer_size,
+                       remote_device_id, local_device_id)) {
+      passed = false;
     }
   }
 
   tear_down(remote_device_ids, local_device_ids);
+  return passed;
 }
