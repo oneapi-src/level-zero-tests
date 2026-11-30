@@ -243,7 +243,7 @@ size_t ZeBandwidth::append_kernel_copy(ze_command_list_handle_t list,
 void ZeBandwidth::kernel_transfer_test(size_t size, bool split_direction,
                                        void *buffer_a, void *buffer_b,
                                        uint32_t device_id, bool use_h2d_slot,
-                                       size_t &bytes_moved,
+                                       uint32_t warmup, size_t &bytes_moved,
                                        long double &device_time_nsec) {
   ze_kernel_handle_t kernel = nullptr;
   ze_group_count_t group_count = {};
@@ -288,7 +288,7 @@ void ZeBandwidth::kernel_transfer_test(size_t size, bool split_direction,
         &wait_events[device_id]));
     benchmark->commandListClose(list);
 
-    for (uint32_t i = 0; i < warmup_iterations; i++) {
+    for (uint32_t i = 0; i < warmup; i++) {
       if (use_event_timer) {
         SUCCESS_OR_TERMINATE(zeEventHostReset(timed_event));
       }
@@ -320,7 +320,7 @@ void ZeBandwidth::kernel_transfer_test(size_t size, bool split_direction,
 
     benchmark->commandListReset(list);
   } else {
-    for (uint32_t i = 0; i < warmup_iterations + number_iterations; i++) {
+    for (uint32_t i = 0; i < warmup + number_iterations; i++) {
       SUCCESS_OR_TERMINATE(zeEventHostReset(timed_event));
       SUCCESS_OR_TERMINATE(zeCommandListAppendLaunchKernel(
           list, kernel, &group_count, timed_event, 1, &wait_events[device_id]));
@@ -330,7 +330,7 @@ void ZeBandwidth::kernel_transfer_test(size_t size, bool split_direction,
       SUCCESS_OR_TERMINATE(zeEventHostSynchronize(timed_event, UINT64_MAX));
       timer.end();
 
-      if (i >= warmup_iterations) {
+      if (i >= warmup) {
         if (use_event_timer) {
           device_time_nsec += event_time_nsec(timed_event, device_id);
         } else {
@@ -473,7 +473,7 @@ void ZeBandwidth::test_host2device_kernel(void) {
     }
     for (auto device_id : device_ids) {
       size_t bytes_moved = 0;
-      long double device_time_nsec = 0.0L;
+      std::vector<long double> sample_time_nsec(number_samples, 0.0L);
 
       benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
@@ -482,9 +482,12 @@ void ZeBandwidth::test_host2device_kernel(void) {
         kernel_fill_pattern(device_id, host_buffers[device_id], size);
       }
 
-      kernel_transfer_test(size, false, device_buffers[device_id],
-                           host_buffers[device_id], device_id, true,
-                           bytes_moved, device_time_nsec);
+      for (uint32_t sample = 0; sample < number_samples; sample++) {
+        kernel_transfer_test(size, false, device_buffers[device_id],
+                             host_buffers[device_id], device_id, true,
+                             sample_warmup(sample), bytes_moved,
+                             sample_time_nsec[sample]);
+      }
 
       if (verify && bytes_moved > 0) {
         kernel_check_pattern(device_id, device_buffers[device_id], bytes_moved);
@@ -499,12 +502,15 @@ void ZeBandwidth::test_host2device_kernel(void) {
         continue;
       }
 
-      calculate_metrics(device_time_nsec,
-                        static_cast<long double>(bytes_moved) *
-                            number_iterations,
-                        total_bandwidth, total_latency);
-      print_results(bytes_moved, total_bandwidth, total_latency,
-                    "\t[Device " + std::to_string(device_id) + " ");
+      for (const long double device_time_nsec : sample_time_nsec) {
+        calculate_metrics(device_time_nsec,
+                          static_cast<long double>(bytes_moved) *
+                              number_iterations,
+                          total_bandwidth, total_latency);
+        print_results(bytes_moved, total_bandwidth, total_latency,
+                      "\t[Device " + std::to_string(device_id) + " ");
+      }
+      print_sample_medians();
     }
   }
 }
@@ -528,7 +534,7 @@ void ZeBandwidth::test_device2host_kernel(void) {
     }
     for (auto device_id : device_ids) {
       size_t bytes_moved = 0;
-      long double device_time_nsec = 0.0L;
+      std::vector<long double> sample_time_nsec(number_samples, 0.0L);
 
       benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
@@ -537,9 +543,12 @@ void ZeBandwidth::test_device2host_kernel(void) {
         kernel_fill_pattern(device_id, device_buffers[device_id], size);
       }
 
-      kernel_transfer_test(size, false, host_buffers[device_id],
-                           device_buffers[device_id], device_id, false,
-                           bytes_moved, device_time_nsec);
+      for (uint32_t sample = 0; sample < number_samples; sample++) {
+        kernel_transfer_test(size, false, host_buffers[device_id],
+                             device_buffers[device_id], device_id, false,
+                             sample_warmup(sample), bytes_moved,
+                             sample_time_nsec[sample]);
+      }
 
       if (verify && bytes_moved > 0) {
         kernel_check_pattern(device_id, host_buffers[device_id], bytes_moved);
@@ -554,12 +563,15 @@ void ZeBandwidth::test_device2host_kernel(void) {
         continue;
       }
 
-      calculate_metrics(device_time_nsec,
-                        static_cast<long double>(bytes_moved) *
-                            number_iterations,
-                        total_bandwidth, total_latency);
-      print_results(bytes_moved, total_bandwidth, total_latency,
-                    "\t[Device " + std::to_string(device_id) + " ");
+      for (const long double device_time_nsec : sample_time_nsec) {
+        calculate_metrics(device_time_nsec,
+                          static_cast<long double>(bytes_moved) *
+                              number_iterations,
+                          total_bandwidth, total_latency);
+        print_results(bytes_moved, total_bandwidth, total_latency,
+                      "\t[Device " + std::to_string(device_id) + " ");
+      }
+      print_sample_medians();
     }
   }
 }
@@ -593,7 +605,7 @@ void ZeBandwidth::test_bidir_kernel(void) {
     }
     for (auto device_id : device_ids) {
       size_t bytes_moved = 0;
-      long double device_time_nsec = 0.0L;
+      std::vector<long double> sample_time_nsec(number_samples, 0.0L);
 
       if (size < granularity) {
         std::cerr << "\t[skipped " << size
@@ -610,9 +622,12 @@ void ZeBandwidth::test_bidir_kernel(void) {
                                    device_buffers[device_id], size);
       }
 
-      kernel_transfer_test(size, true, host_buffers[device_id],
-                           device_buffers[device_id], device_id, true,
-                           bytes_moved, device_time_nsec);
+      for (uint32_t sample = 0; sample < number_samples; sample++) {
+        kernel_transfer_test(size, true, host_buffers[device_id],
+                             device_buffers[device_id], device_id, true,
+                             sample_warmup(sample), bytes_moved,
+                             sample_time_nsec[sample]);
+      }
 
       if (bytes_moved > 0 && verify) {
         kernel_verify_split(bytes_moved, host_buffers[device_id],
@@ -628,12 +643,15 @@ void ZeBandwidth::test_bidir_kernel(void) {
         continue;
       }
 
-      calculate_metrics(device_time_nsec,
-                        static_cast<long double>(bytes_moved) *
-                            number_iterations,
-                        total_bandwidth, total_latency);
-      print_results(bytes_moved, total_bandwidth, total_latency,
-                    "\t[Device " + std::to_string(device_id) + " ");
+      for (const long double device_time_nsec : sample_time_nsec) {
+        calculate_metrics(device_time_nsec,
+                          static_cast<long double>(bytes_moved) *
+                              number_iterations,
+                          total_bandwidth, total_latency);
+        print_results(bytes_moved, total_bandwidth, total_latency,
+                      "\t[Device " + std::to_string(device_id) + " ");
+      }
+      print_sample_medians();
     }
   }
 }

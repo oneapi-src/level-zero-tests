@@ -39,17 +39,17 @@ struct BidirTimings {
   std::vector<long double> direction1_nsec;
   std::vector<long double> overlap_nsec;
   std::vector<long double> span_nsec;
-  // Samples that contributed to overlap_nsec and span_nsec. A wrapped
-  // timestamp drops a sample, and the data volume has to shrink with it or
-  // the reported bandwidth rises for every sample that was thrown away.
-  std::vector<uint32_t> samples;
+  // Iterations that contributed to overlap_nsec and span_nsec. A wrapped
+  // timestamp drops an iteration, and the data volume has to shrink with it or
+  // the reported bandwidth rises for every iteration that was thrown away.
+  std::vector<uint32_t> kept_iterations;
 
   void reset(size_t count) {
     direction0_nsec.assign(count, 0.0L);
     direction1_nsec.assign(count, 0.0L);
     overlap_nsec.assign(count, 0.0L);
     span_nsec.assign(count, 0.0L);
-    samples.assign(count, 0);
+    kept_iterations.assign(count, 0);
   }
 };
 
@@ -96,6 +96,9 @@ public:
   bool use_event_timer = false;
   uint32_t number_iterations = 500;
   uint32_t warmup_iterations = 100;
+  // --samples: the -i iterations are measured this many times after one
+  // warmup, and every printed value is the median of its samples.
+  uint32_t number_samples = 1;
   bool query_engines = false;
   bool enable_fixed_ordinal_index = false;
   bool enable_engine_names = false;
@@ -172,19 +175,20 @@ private:
   void transfer_size_test(size_t size, std::vector<void *> &destination_buffer,
                           std::vector<void *> &source_buffer,
                           std::vector<long double> &device_times_nsec,
-                          long double &total_time_nsec, bool use_h2d_slot);
+                          long double &total_time_nsec, bool use_h2d_slot,
+                          uint32_t warmup);
   void transfer_bidir_size_test(size_t size, size_t size1,
                                 std::vector<void *> &destination_buffer,
                                 std::vector<void *> &source_buffer,
                                 std::vector<void *> &destination_buffer1,
                                 std::vector<void *> &source_buffer1,
                                 BidirTimings &timings,
-                                long double &total_time_nsec,
-                                bool use_h2d_slot);
+                                long double &total_time_nsec, bool use_h2d_slot,
+                                uint32_t warmup);
   void kernel_transfer_test(size_t size, bool split_direction, void *buffer_a,
                             void *buffer_b, uint32_t device_id,
-                            bool use_h2d_slot, size_t &bytes_moved,
-                            long double &device_time_nsec);
+                            bool use_h2d_slot, uint32_t warmup,
+                            size_t &bytes_moved, long double &device_time_nsec);
   bool kernel_launch_config(uint32_t device_id, bool split_direction,
                             size_t size, ze_kernel_handle_t &kernel,
                             ze_group_count_t &group_count,
@@ -210,21 +214,29 @@ private:
                      long double total_latency, std::string direction_string,
                      const char *extra_label = nullptr,
                      long double extra_value = 0.0L);
+  void write_results(size_t buffer_size, long double total_bandwidth,
+                     long double total_latency,
+                     const std::string &direction_string,
+                     const char *extra_label, long double extra_value);
+  void skip_results(size_t buffer_size, const std::string &direction_string);
+  void print_sample_medians(void);
+  uint32_t sample_warmup(uint32_t sample) const {
+    return (sample == 0) ? warmup_iterations : 0;
+  }
   void print_csv_header(const char *extra_column);
   void calculate_metrics(long double total_time_nsec, /* Units in nanoseconds */
                          long double total_data_transfer, /* Units in bytes */
                          long double &total_bandwidth,
                          long double &total_latency, uint32_t iterations = 0);
-  uint32_t report_dropped_samples(const BidirTimings &timings,
-                                  uint32_t device_id);
+  uint32_t report_dropped_iterations(const BidirTimings &timings,
+                                     uint32_t device_id);
   bool device_size_fits(size_t largest_allocation, size_t device_bytes,
                         const char *what);
   bool host_size_fits(size_t host_bytes, const char *what);
 
-  void accumulate_bidir_sample(uint32_t device_id,
-                               Timer<std::chrono::nanoseconds::period> &timer0,
-                               Timer<std::chrono::nanoseconds::period> &timer1,
-                               BidirTimings &timings);
+  void accumulate_bidir_iteration(
+      uint32_t device_id, Timer<std::chrono::nanoseconds::period> &timer0,
+      Timer<std::chrono::nanoseconds::period> &timer1, BidirTimings &timings);
   long double ticks_to_nsec(uint64_t ticks, uint32_t device_id);
   int64_t tick_offset(uint64_t tick, uint64_t reference, uint32_t device_id);
   long double timestamp_delta_nsec(uint64_t start, uint64_t end,
@@ -249,6 +261,20 @@ private:
                            ze_command_list_handle_t *list);
 
   bool csv_extra_column = false;
+
+  // With --samples, the values of every result line in each sample, printed
+  // as medians after the last sample.
+  struct SampleRow {
+    size_t buffer_size;
+    std::string direction_string;
+    const char *extra_label;
+    std::vector<long double> bandwidth;
+    std::vector<long double> latency;
+    std::vector<long double> extra;
+  };
+  std::vector<SampleRow> sample_rows{};
+  SampleRow &sample_row(size_t buffer_size, const std::string &direction_string,
+                        const char *extra_label);
 
   // One bundle per device: a copy is issued on the queue of the device that
   // owns the memory, so verification works for any device in -d, not only 0.

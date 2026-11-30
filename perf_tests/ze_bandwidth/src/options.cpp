@@ -9,6 +9,9 @@
 #include "ze_bandwidth.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -47,6 +50,10 @@ static const char *usage_str = R"HELP(
                             [default:  500]
   -w                       set number of warmup iterations
                             [default:  100]
+  --samples N              measure the -i iterations N times after one
+                            warmup; every value printed is the median of
+                            its own N values. 1 to 1000, not with -v
+                            [default:  1]
   -s                       select only one transfer size (bytes, 64-bit,
                             for example 4294967296 for 4 GB)
   -sb                      select beginning transfer size (bytes)
@@ -103,6 +110,24 @@ static uint32_t parse_u32(const std::string &value) {
     std::cerr << "'" << value << "' is not a valid unsigned 32-bit integer\n";
     exit(-1);
   }
+}
+
+static constexpr uint32_t max_samples = 1000;
+
+static uint32_t parse_samples(const std::string &value) {
+  char *end = nullptr;
+  errno = 0;
+  const unsigned long long count =
+      std::isdigit(static_cast<unsigned char>(value[0]))
+          ? std::strtoull(value.c_str(), &end, 10)
+          : 0;
+  if (count == 0 || end == nullptr || *end != '\0' || errno == ERANGE ||
+      count > max_samples) {
+    std::cerr << "--samples takes a whole number from 1 to " << max_samples
+              << ", not '" << value << "'\n";
+    exit(-1);
+  }
+  return static_cast<uint32_t>(count);
 }
 
 //---------------------------------------------------------------------
@@ -234,6 +259,7 @@ int ZeBandwidth::parse_arguments(int argc, char **argv) {
   };
 
   std::string host_numa_value;
+  std::string samples_value;
 
   for (size_t i = 0; i < args.size(); i++) {
     const std::string &argument = args[i];
@@ -295,6 +321,8 @@ int ZeBandwidth::parse_arguments(int argc, char **argv) {
                   << host_numa_value << "'\n";
         exit(-1);
       }
+    } else if (parse_named_value("--samples", i, samples_value)) {
+      number_samples = parse_samples(samples_value);
     } else if (argument == "--useEvents") {
       use_event_timer = true;
     } else if (argument == "--csv") {
@@ -398,6 +426,12 @@ int ZeBandwidth::parse_arguments(int argc, char **argv) {
   // which is valid on an immediate command list.
   if (run_all_host && use_immediate_command_list) {
     std::cerr << "--immediate is not supported by the multi device tests\n";
+    exit(-1);
+  }
+
+  if (verify && number_samples > 1) {
+    std::cerr << "-v runs a single iteration to check the data and cannot be "
+                 "combined with --samples\n";
     exit(-1);
   }
 

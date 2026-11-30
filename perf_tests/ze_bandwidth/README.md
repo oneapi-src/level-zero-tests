@@ -14,6 +14,7 @@ ze_bandwidth measures the following:
 # Features
 * Configurable range of transfer size measurements
 * Configurable number of iterations per transfer size
+* Optional repeated samples of those iterations, reported as the median
 * Optional user flag enables verification of first and last byte of every transfer
 * Engine selection by name (`bcs0`, `ccs0`, ...) per direction
 * Optional GPU timestamp based timing
@@ -58,6 +59,10 @@ To use command line option features:
                             [default:  500]
   -w                       set number of warmup iterations
                             [default:  100]
+  --samples N              measure the -i iterations N times after one
+                            warmup; every value printed is the median of
+                            its own N values. 1 to 1000, not with -v
+                            [default:  1]
   -s                       select only one transfer size (bytes, 64-bit,
                             for example 4294967296 for 4 GB)
   -sb                      select beginning transfer size (bytes)
@@ -98,8 +103,8 @@ below 32 GB.
 
 # Which options apply to which test
 
-`-i`, `-w`, `-s`, `-sb`, `-se`, `-d`, `--hostNuma` and `--csv` apply to every
-test. `-q` lists
+`-i`, `-w`, `--samples`, `-s`, `-sb`, `-se`, `-d`, `--hostNuma` and `--csv`
+apply to every test. `-q` lists
 the engines and exits without running anything. The rest differ per test:
 
 | Test | `-v` | `--h2dEngine` (`-g`/`-n` first value) | `--d2hEngine` (`-g`/`-n` second value) | `--useEvents` | `--immediate` |
@@ -135,6 +140,8 @@ Notes on the table:
   an unverified one.
 * `-v` is accepted but not acted on by `bidir`, `bidir_h2d` and `bidir_d2h`;
   the run prints a note saying so.
+* `-v` cannot be combined with `--samples` above 1, because it runs a single
+  iteration to check the data.
 * `--useEvents` reports an extra column only where a second timed operation
   exists to compare against. The kernel driven tests are a single dispatch, so
   they gain accuracy from `--useEvents` but no extra column.
@@ -422,6 +429,28 @@ run against `none`.
 Whether placement moves a figure at all is a property of the part and of the
 direction. Where the link saturates well below host memory bandwidth, local
 and remote nodes measure the same.
+
+# Samples
+
+`--samples N` runs the `-w` warmup once and then measures the `-i` iterations
+N times in the same process, with the same buffers and engines. Every result
+line is printed once, after the last sample, and each value on it (bandwidth,
+latency, and `overlap` or `coverage` where present) is the median of its own
+N values. The `[Total` line is a line of its own, so it is not recomputed from
+the medians of the per device lines. With an even N the median is the mean of
+the two middle values. The default, 1, prints every result as measured.
+
+Notes printed per measurement, such as a dropped iteration or a low coverage,
+are printed for each sample before the medians. A device whose iterations were
+all dropped in one sample keeps its place and takes its median over the samples
+it has a value in.
+
+A run with 512 MB copies, 16 copies per sample (`-i 16`) and the median of 3
+samples, timed with GPU timestamps:
+
+```
+./ze_bandwidth -t h2d -s 536870912 -i 16 --samples 3 --useEvents --h2dEngine bcs0
+```
 
 # Getting stable numbers
 

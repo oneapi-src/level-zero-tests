@@ -20,6 +20,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 
@@ -578,6 +579,72 @@ void ZeBandwidth::print_results(size_t buffer_size, long double total_bandwidth,
                                 std::string direction_string,
                                 const char *extra_label,
                                 long double extra_value) {
+  if (number_samples <= 1) {
+    write_results(buffer_size, total_bandwidth, total_latency, direction_string,
+                  extra_label, extra_value);
+    return;
+  }
+
+  SampleRow &row = sample_row(buffer_size, direction_string, extra_label);
+  row.bandwidth.push_back(total_bandwidth);
+  row.latency.push_back(total_latency);
+  row.extra.push_back(extra_value);
+}
+
+//---------------------------------------------------------------------
+// A line with no value in a sample, such as a device whose iterations were all
+// dropped, keeps its place, and its median is over the samples it has a value
+// in.
+//---------------------------------------------------------------------
+void ZeBandwidth::skip_results(size_t buffer_size,
+                               const std::string &direction_string) {
+  if (number_samples > 1) {
+    sample_row(buffer_size, direction_string, nullptr);
+  }
+}
+
+ZeBandwidth::SampleRow &
+ZeBandwidth::sample_row(size_t buffer_size, const std::string &direction_string,
+                        const char *extra_label) {
+  auto row = std::find_if(
+      sample_rows.begin(), sample_rows.end(), [&](const SampleRow &candidate) {
+        return candidate.buffer_size == buffer_size &&
+               candidate.direction_string == direction_string;
+      });
+  if (row == sample_rows.end()) {
+    sample_rows.push_back(
+        {buffer_size, direction_string, extra_label, {}, {}, {}});
+    return sample_rows.back();
+  }
+  if (row->extra_label == nullptr) {
+    row->extra_label = extra_label;
+  }
+  return *row;
+}
+
+static long double median(std::vector<long double> values) {
+  std::sort(values.begin(), values.end());
+  const size_t middle = values.size() / 2;
+  return (values.size() % 2) ? values[middle]
+                             : (values[middle - 1] + values[middle]) / 2;
+}
+
+void ZeBandwidth::print_sample_medians(void) {
+  for (const SampleRow &row : sample_rows) {
+    if (row.bandwidth.empty()) {
+      continue;
+    }
+    write_results(row.buffer_size, median(row.bandwidth), median(row.latency),
+                  row.direction_string, row.extra_label, median(row.extra));
+  }
+  sample_rows.clear();
+}
+
+void ZeBandwidth::write_results(size_t buffer_size, long double total_bandwidth,
+                                long double total_latency,
+                                const std::string &direction_string,
+                                const char *extra_label,
+                                long double extra_value) {
   if (csv_output) {
     std::cout << buffer_size << "," << std::setprecision(6) << total_bandwidth
               << "," << std::setprecision(2) << total_latency;
@@ -625,7 +692,7 @@ void ZeBandwidth::transfer_size_test(
     size_t size, std::vector<void *> &destination_buffer,
     std::vector<void *> &source_buffer,
     std::vector<long double> &device_times_nsec, long double &total_time_nsec,
-    bool use_h2d_slot) {
+    bool use_h2d_slot, uint32_t warmup) {
   size_t element_size = sizeof(uint8_t);
   size_t buffer_size = element_size * size;
 
@@ -664,7 +731,7 @@ void ZeBandwidth::transfer_size_test(
     }
 
     // warm-up
-    for (uint32_t i = 0; i < warmup_iterations; i++) {
+    for (uint32_t i = 0; i < warmup; i++) {
       for (auto device_id : device_ids) {
         if (use_event_timer) {
           SUCCESS_OR_TERMINATE(zeEventHostReset(event[device_id]));
@@ -728,7 +795,7 @@ void ZeBandwidth::transfer_size_test(
     }
   } else {
     // warm-up
-    for (uint32_t i = 0; i < warmup_iterations; i++) {
+    for (uint32_t i = 0; i < warmup; i++) {
       for (auto device_id : device_ids) {
         SUCCESS_OR_TERMINATE(zeEventHostReset(event[device_id]));
         SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
@@ -819,26 +886,26 @@ void ZeBandwidth::transfer_size_test(
 }
 
 //---------------------------------------------------------------------
-// Samples that survived the wrap check, reporting any that did not. Deriving
-// a figure from a short set of samples against the full iteration count would
-// raise the reported bandwidth for every sample that was thrown away.
+// Iterations that survived the wrap check, reporting any that did not.
+// Deriving a figure from a short set of iterations against the full iteration
+// count would raise the reported bandwidth for every one thrown away.
 //---------------------------------------------------------------------
-uint32_t ZeBandwidth::report_dropped_samples(const BidirTimings &timings,
-                                             uint32_t device_id) {
-  const uint32_t kept = timings.samples[device_id];
+uint32_t ZeBandwidth::report_dropped_iterations(const BidirTimings &timings,
+                                                uint32_t device_id) {
+  const uint32_t kept = timings.kept_iterations[device_id];
   if (kept < number_iterations) {
     std::cerr << "\tNOTE: [Device " << device_id << "] "
               << (number_iterations - kept) << " of " << number_iterations
-              << " samples were dropped on a wrapped timestamp\n";
+              << " iterations were dropped on a wrapped timestamp\n";
   }
   return kept;
 }
 
 //---------------------------------------------------------------------
 // A tick expressed relative to a reference tick from the same device. The
-// counter is kernelTimestampValidBits wide and wraps; a single sample lasts
+// counter is kernelTimestampValidBits wide and wraps; a single iteration lasts
 // milliseconds against a wrap period of minutes, so every true difference
-// within one sample is far below half the counter range. Reading the modular
+// within one iteration is far below half the counter range. Reading the modular
 // difference as signed therefore recovers the correct order and magnitude
 // even when the counter rolled over between the two operations, which a raw
 // comparison of two individually unwrapped intervals cannot do.
@@ -857,7 +924,7 @@ int64_t ZeBandwidth::tick_offset(uint64_t tick, uint64_t reference,
                                      : static_cast<int64_t>(difference);
 }
 
-void ZeBandwidth::accumulate_bidir_sample(
+void ZeBandwidth::accumulate_bidir_iteration(
     uint32_t device_id, Timer<std::chrono::nanoseconds::period> &timer0,
     Timer<std::chrono::nanoseconds::period> &timer1, BidirTimings &timings) {
   if (use_event_timer) {
@@ -869,14 +936,14 @@ void ZeBandwidth::accumulate_bidir_sample(
     event_timestamps(event1[device_id], start1, end1);
 
     // Everything is measured from direction 0's start, so a rollover anywhere
-    // inside the sample cancels instead of producing a span close to the
+    // inside the iteration cancels instead of producing a span close to the
     // width of the counter.
     const int64_t end0_offset = tick_offset(end0, start0, device_id);
     const int64_t start1_offset = tick_offset(start1, start0, device_id);
     const int64_t end1_offset = tick_offset(end1, start0, device_id);
 
     // Neither direction can end before it started. Anything else is a
-    // timestamp pair the device could not have produced, so the whole sample
+    // timestamp pair the device could not have produced, so the whole iteration
     // is dropped rather than guessed.
     if (end0_offset < 0 || end1_offset < start1_offset) {
       return;
@@ -896,7 +963,7 @@ void ZeBandwidth::accumulate_bidir_sample(
         ticks_to_nsec(static_cast<uint64_t>(overlap), device_id);
     timings.span_nsec[device_id] +=
         ticks_to_nsec(static_cast<uint64_t>(span), device_id);
-    timings.samples[device_id]++;
+    timings.kept_iterations[device_id]++;
   } else {
     const long double time0 = timer0.period_minus_overhead();
     const long double time1 = timer1.period_minus_overhead();
@@ -904,7 +971,7 @@ void ZeBandwidth::accumulate_bidir_sample(
     timings.direction0_nsec[device_id] += time0;
     timings.direction1_nsec[device_id] += time1;
     timings.span_nsec[device_id] += std::max(time0, time1);
-    timings.samples[device_id]++;
+    timings.kept_iterations[device_id]++;
   }
 }
 
@@ -913,14 +980,14 @@ void ZeBandwidth::transfer_bidir_size_test(
     std::vector<void *> &source_buffer,
     std::vector<void *> &destination_buffer1,
     std::vector<void *> &source_buffer1, BidirTimings &timings,
-    long double &total_time_nsec, bool use_h2d_slot) {
+    long double &total_time_nsec, bool use_h2d_slot, uint32_t warmup) {
   size_t element_size = sizeof(uint8_t);
   size_t buffer_size = element_size * size;
   size_t buffer_size1 = element_size * size1;
 
   // Direction 0 is the measured one, so it takes the slot named for its
   // direction and the interfering copy takes the other. Events stay bound to
-  // the direction rather than to the slot: accumulate_bidir_sample reads
+  // the direction rather than to the slot: accumulate_bidir_iteration reads
   // event/event1 as direction 0/1.
   auto &queue = use_h2d_slot ? command_queue : command_queue1;
   auto &list = use_h2d_slot ? command_list : command_list1;
@@ -955,7 +1022,7 @@ void ZeBandwidth::transfer_bidir_size_test(
     }
 
     // warm-up
-    for (uint32_t i = 0; i < warmup_iterations; i++) {
+    for (uint32_t i = 0; i < warmup; i++) {
       for (auto device_id : device_ids) {
         if (use_event_timer) {
           SUCCESS_OR_TERMINATE(zeEventHostReset(event[device_id]));
@@ -1009,8 +1076,8 @@ void ZeBandwidth::transfer_bidir_size_test(
         benchmark->commandQueueSynchronize(queue_interfering[device_id]);
         timers1[device_id].end();
 
-        accumulate_bidir_sample(device_id, timers[device_id],
-                                timers1[device_id], timings);
+        accumulate_bidir_iteration(device_id, timers[device_id],
+                                   timers1[device_id], timings);
       }
 
       reset_wait_events();
@@ -1025,7 +1092,7 @@ void ZeBandwidth::transfer_bidir_size_test(
     }
   } else {
     // warm-up
-    for (uint32_t i = 0; i < warmup_iterations; i++) {
+    for (uint32_t i = 0; i < warmup; i++) {
       for (auto device_id : device_ids) {
         SUCCESS_OR_TERMINATE(zeEventHostReset(event[device_id]));
         SUCCESS_OR_TERMINATE(zeEventHostReset(event1[device_id]));
@@ -1087,8 +1154,8 @@ void ZeBandwidth::transfer_bidir_size_test(
             zeEventHostSynchronize(event1[device_id], UINT64_MAX));
         timers1[device_id].end();
 
-        accumulate_bidir_sample(device_id, timers[device_id],
-                                timers1[device_id], timings);
+        accumulate_bidir_iteration(device_id, timers[device_id],
+                                   timers1[device_id], timings);
       }
 
       reset_wait_events();
@@ -1110,11 +1177,10 @@ void ZeBandwidth::test_host2device(void) {
   }
 
   for (auto size : transfer_size) {
-    long double total_time_nsec = 0;
-    std::vector<long double> device_times_nsec(benchmark->_devices.size());
-    for (size_t i = 0U; i < device_times_nsec.size(); i++) {
-      device_times_nsec[i] = 0;
-    }
+    std::vector<std::vector<long double>> device_times_nsec(
+        number_samples,
+        std::vector<long double>(benchmark->_devices.size(), 0.0L));
+    std::vector<long double> total_time_nsec(number_samples, 0.0L);
 
     if (!device_size_fits(size, size, std::to_string(size).c_str()) ||
         !host_size_fits(
@@ -1128,8 +1194,11 @@ void ZeBandwidth::test_host2device(void) {
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
     }
 
-    transfer_size_test(size, device_buffers, host_buffers, device_times_nsec,
-                       total_time_nsec, true);
+    for (uint32_t sample = 0; sample < number_samples; sample++) {
+      transfer_size_test(size, device_buffers, host_buffers,
+                         device_times_nsec[sample], total_time_nsec[sample],
+                         true, sample_warmup(sample));
+    }
 
     info() << "-----------------------------------------------------"
               "---------------------------\n";
@@ -1137,20 +1206,25 @@ void ZeBandwidth::test_host2device(void) {
     for (auto device_id : device_ids) {
       benchmark->memoryFree(device_buffers[device_id]);
       free_host_buffer(host_buffers[device_id]);
-
-      calculate_metrics(device_times_nsec[device_id],
-                        static_cast<long double>(size * number_iterations),
-                        total_bandwidth, total_latency);
-      print_results(size, total_bandwidth, total_latency,
-                    "\t[Device " + std::to_string(device_id) + " ");
     }
 
-    calculate_metrics(
-        total_time_nsec,
-        static_cast<long double>(device_ids.size() * size * number_iterations),
-        total_bandwidth, total_latency);
-    print_results(size * device_ids.size(), total_bandwidth, total_latency,
-                  "[Total    ");
+    for (uint32_t sample = 0; sample < number_samples; sample++) {
+      for (auto device_id : device_ids) {
+        calculate_metrics(device_times_nsec[sample][device_id],
+                          static_cast<long double>(size * number_iterations),
+                          total_bandwidth, total_latency);
+        print_results(size, total_bandwidth, total_latency,
+                      "\t[Device " + std::to_string(device_id) + " ");
+      }
+
+      calculate_metrics(total_time_nsec[sample],
+                        static_cast<long double>(device_ids.size() * size *
+                                                 number_iterations),
+                        total_bandwidth, total_latency);
+      print_results(size * device_ids.size(), total_bandwidth, total_latency,
+                    "[Total    ");
+    }
+    print_sample_medians();
     info() << "-----------------------------------------------------"
               "---------------------------\n";
   }
@@ -1167,11 +1241,10 @@ void ZeBandwidth::test_device2host(void) {
   }
 
   for (auto size : transfer_size) {
-    long double total_time_nsec = 0;
-    std::vector<long double> device_times_nsec(benchmark->_devices.size());
-    for (size_t i = 0U; i < device_times_nsec.size(); i++) {
-      device_times_nsec[i] = 0;
-    }
+    std::vector<std::vector<long double>> device_times_nsec(
+        number_samples,
+        std::vector<long double>(benchmark->_devices.size(), 0.0L));
+    std::vector<long double> total_time_nsec(number_samples, 0.0L);
 
     if (!device_size_fits(size, size, std::to_string(size).c_str()) ||
         !host_size_fits(
@@ -1185,8 +1258,11 @@ void ZeBandwidth::test_device2host(void) {
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
     }
 
-    transfer_size_test(size, host_buffers, device_buffers, device_times_nsec,
-                       total_time_nsec, false);
+    for (uint32_t sample = 0; sample < number_samples; sample++) {
+      transfer_size_test(size, host_buffers, device_buffers,
+                         device_times_nsec[sample], total_time_nsec[sample],
+                         false, sample_warmup(sample));
+    }
 
     info() << "-----------------------------------------------------"
               "---------------------------\n";
@@ -1194,20 +1270,25 @@ void ZeBandwidth::test_device2host(void) {
     for (auto device_id : device_ids) {
       benchmark->memoryFree(device_buffers[device_id]);
       free_host_buffer(host_buffers[device_id]);
-
-      calculate_metrics(device_times_nsec[device_id],
-                        static_cast<long double>(size * number_iterations),
-                        total_bandwidth, total_latency);
-      print_results(size, total_bandwidth, total_latency,
-                    "\t[Device " + std::to_string(device_id) + " ");
     }
 
-    calculate_metrics(
-        total_time_nsec,
-        static_cast<long double>(device_ids.size() * size * number_iterations),
-        total_bandwidth, total_latency);
-    print_results(size * device_ids.size(), total_bandwidth, total_latency,
-                  "[Total    ");
+    for (uint32_t sample = 0; sample < number_samples; sample++) {
+      for (auto device_id : device_ids) {
+        calculate_metrics(device_times_nsec[sample][device_id],
+                          static_cast<long double>(size * number_iterations),
+                          total_bandwidth, total_latency);
+        print_results(size, total_bandwidth, total_latency,
+                      "\t[Device " + std::to_string(device_id) + " ");
+      }
+
+      calculate_metrics(total_time_nsec[sample],
+                        static_cast<long double>(device_ids.size() * size *
+                                                 number_iterations),
+                        total_bandwidth, total_latency);
+      print_results(size * device_ids.size(), total_bandwidth, total_latency,
+                    "[Total    ");
+    }
+    print_sample_medians();
     info() << "-----------------------------------------------------"
               "---------------------------\n";
   }
@@ -1308,14 +1389,13 @@ void ZeBandwidth::test_bidir(void) {
   }
 
   for (auto size : transfer_size) {
-    long double total_time_nsec = 0;
     if (!device_size_fits(size, 2 * size, std::to_string(size).c_str()) ||
         !host_size_fits(2 * size * device_ids.size(),
                         std::to_string(size).c_str())) {
       continue;
     }
-    BidirTimings timings;
-    timings.reset(benchmark->_devices.size());
+    std::vector<BidirTimings> timings(number_samples);
+    std::vector<long double> total_time_nsec(number_samples, 0.0L);
 
     for (auto device_id : device_ids) {
       benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
@@ -1324,9 +1404,13 @@ void ZeBandwidth::test_bidir(void) {
       allocate_host_buffer(device_id, size, &host_buffers_bidir[device_id]);
     }
 
-    transfer_bidir_size_test(size, size, device_buffers, host_buffers,
-                             host_buffers_bidir, device_buffers_bidir, timings,
-                             total_time_nsec, true);
+    for (uint32_t sample = 0; sample < number_samples; sample++) {
+      timings[sample].reset(benchmark->_devices.size());
+      transfer_bidir_size_test(size, size, device_buffers, host_buffers,
+                               host_buffers_bidir, device_buffers_bidir,
+                               timings[sample], total_time_nsec[sample], true,
+                               sample_warmup(sample));
+    }
 
     info() << "-----------------------------------------------------"
               "---------------------------\n";
@@ -1336,37 +1420,44 @@ void ZeBandwidth::test_bidir(void) {
       free_host_buffer(host_buffers[device_id]);
       benchmark->memoryFree(device_buffers_bidir[device_id]);
       free_host_buffer(host_buffers_bidir[device_id]);
-
-      const uint32_t kept = report_dropped_samples(timings, device_id);
-      if (kept == 0) {
-        std::cerr << "\t[Device " << device_id
-                  << " has no result: every sample was dropped]\n";
-        continue;
-      }
-      calculate_metrics(timings.span_nsec[device_id],
-                        static_cast<long double>(2 * size) * kept,
-                        total_bandwidth, total_latency, kept);
-      long double overlap = 0.0L;
-      if (timings.span_nsec[device_id] > 0.0L) {
-        overlap =
-            timings.overlap_nsec[device_id] / timings.span_nsec[device_id];
-      }
-      print_results(size, total_bandwidth, total_latency,
-                    "\t[Device " + std::to_string(device_id) + " ",
-                    use_event_timer ? "overlap" : nullptr, overlap);
-      if (use_event_timer && overlap < 0.90L) {
-        std::cerr << "\tWARNING: the two directions overlapped for only "
-                  << std::setprecision(3) << overlap
-                  << " of the run, the aggregate figure is not full duplex\n";
-      }
     }
 
-    calculate_metrics(total_time_nsec,
-                      static_cast<long double>(device_ids.size() * 2 * size *
-                                               number_iterations),
-                      total_bandwidth, total_latency);
-    print_results(size * device_ids.size(), total_bandwidth, total_latency,
-                  "[Total    ");
+    for (uint32_t sample = 0; sample < number_samples; sample++) {
+      for (auto device_id : device_ids) {
+        const uint32_t kept =
+            report_dropped_iterations(timings[sample], device_id);
+        if (kept == 0) {
+          std::cerr << "\t[Device " << device_id
+                    << " has no result: every iteration was dropped]\n";
+          skip_results(size, "\t[Device " + std::to_string(device_id) + " ");
+          continue;
+        }
+        calculate_metrics(timings[sample].span_nsec[device_id],
+                          static_cast<long double>(2 * size) * kept,
+                          total_bandwidth, total_latency, kept);
+        long double overlap = 0.0L;
+        if (timings[sample].span_nsec[device_id] > 0.0L) {
+          overlap = timings[sample].overlap_nsec[device_id] /
+                    timings[sample].span_nsec[device_id];
+        }
+        print_results(size, total_bandwidth, total_latency,
+                      "\t[Device " + std::to_string(device_id) + " ",
+                      use_event_timer ? "overlap" : nullptr, overlap);
+        if (use_event_timer && overlap < 0.90L) {
+          std::cerr << "\tWARNING: the two directions overlapped for only "
+                    << std::setprecision(3) << overlap
+                    << " of the run, the aggregate figure is not full duplex\n";
+        }
+      }
+
+      calculate_metrics(total_time_nsec[sample],
+                        static_cast<long double>(device_ids.size() * 2 * size *
+                                                 number_iterations),
+                        total_bandwidth, total_latency);
+      print_results(size * device_ids.size(), total_bandwidth, total_latency,
+                    "[Total    ");
+    }
+    print_sample_medians();
     info() << "-----------------------------------------------------"
               "---------------------------\n";
   }
@@ -1393,7 +1484,6 @@ void ZeBandwidth::test_bidir_measured(bool measure_h2d) {
   }
 
   for (auto size : transfer_size) {
-    long double total_time_nsec = 0;
     const size_t size_interference = 2 * size;
     if (!device_size_fits(size_interference, size + size_interference,
                           std::to_string(size).c_str()) ||
@@ -1401,8 +1491,8 @@ void ZeBandwidth::test_bidir_measured(bool measure_h2d) {
                         std::to_string(size).c_str())) {
       continue;
     }
-    BidirTimings timings;
-    timings.reset(benchmark->_devices.size());
+    std::vector<BidirTimings> timings(number_samples);
+    long double total_time_nsec = 0;
 
     for (auto device_id : device_ids) {
       benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
@@ -1413,16 +1503,19 @@ void ZeBandwidth::test_bidir_measured(bool measure_h2d) {
                            &host_buffers_bidir[device_id]);
     }
 
-    if (measure_h2d) {
-      transfer_bidir_size_test(size, size_interference, device_buffers,
-                               host_buffers, host_buffers_bidir,
-                               device_buffers_bidir, timings, total_time_nsec,
-                               true);
-    } else {
-      transfer_bidir_size_test(size, size_interference, host_buffers,
-                               device_buffers, device_buffers_bidir,
-                               host_buffers_bidir, timings, total_time_nsec,
-                               false);
+    for (uint32_t sample = 0; sample < number_samples; sample++) {
+      timings[sample].reset(benchmark->_devices.size());
+      if (measure_h2d) {
+        transfer_bidir_size_test(size, size_interference, device_buffers,
+                                 host_buffers, host_buffers_bidir,
+                                 device_buffers_bidir, timings[sample],
+                                 total_time_nsec, true, sample_warmup(sample));
+      } else {
+        transfer_bidir_size_test(size, size_interference, host_buffers,
+                                 device_buffers, device_buffers_bidir,
+                                 host_buffers_bidir, timings[sample],
+                                 total_time_nsec, false, sample_warmup(sample));
+      }
     }
 
     info() << "-----------------------------------------------------"
@@ -1434,32 +1527,40 @@ void ZeBandwidth::test_bidir_measured(bool measure_h2d) {
       free_host_buffer(host_buffers[device_id]);
       benchmark->memoryFree(device_buffers_bidir[device_id]);
       free_host_buffer(host_buffers_bidir[device_id]);
+    }
 
-      const uint32_t kept = report_dropped_samples(timings, device_id);
-      if (kept == 0) {
-        std::cerr << "\t[Device " << device_id
-                  << " has no result: every sample was dropped]\n";
-        continue;
-      }
-      calculate_metrics(timings.direction0_nsec[device_id],
-                        static_cast<long double>(size) * kept, total_bandwidth,
-                        total_latency, kept);
+    for (uint32_t sample = 0; sample < number_samples; sample++) {
+      const BidirTimings &sample_timings = timings[sample];
+      for (auto device_id : device_ids) {
+        const uint32_t kept =
+            report_dropped_iterations(sample_timings, device_id);
+        if (kept == 0) {
+          std::cerr << "\t[Device " << device_id
+                    << " has no result: every iteration was dropped]\n";
+          skip_results(size, "\t[Device " + std::to_string(device_id) + " ");
+          continue;
+        }
+        calculate_metrics(sample_timings.direction0_nsec[device_id],
+                          static_cast<long double>(size) * kept,
+                          total_bandwidth, total_latency, kept);
 
-      // The interfering copy is deliberately longer, so the useful figure is
-      // how much of the measured copy was contended, not the union overlap.
-      long double coverage = 0.0L;
-      if (timings.direction0_nsec[device_id] > 0.0L) {
-        coverage = timings.overlap_nsec[device_id] /
-                   timings.direction0_nsec[device_id];
-      }
-      print_results(size, total_bandwidth, total_latency,
-                    "\t[Device " + std::to_string(device_id) + " ",
-                    use_event_timer ? "coverage" : nullptr, coverage);
-      if (use_event_timer && coverage < 0.95L) {
-        std::cerr << "\tWARNING: the measured copy was contended for only "
-                  << std::setprecision(3) << coverage << " of its duration\n";
+        // The interfering copy is deliberately longer, so the useful figure is
+        // how much of the measured copy was contended, not the union overlap.
+        long double coverage = 0.0L;
+        if (sample_timings.direction0_nsec[device_id] > 0.0L) {
+          coverage = sample_timings.overlap_nsec[device_id] /
+                     sample_timings.direction0_nsec[device_id];
+        }
+        print_results(size, total_bandwidth, total_latency,
+                      "\t[Device " + std::to_string(device_id) + " ",
+                      use_event_timer ? "coverage" : nullptr, coverage);
+        if (use_event_timer && coverage < 0.95L) {
+          std::cerr << "\tWARNING: the measured copy was contended for only "
+                    << std::setprecision(3) << coverage << " of its duration\n";
+        }
       }
     }
+    print_sample_medians();
     info() << "-----------------------------------------------------"
               "---------------------------\n";
   }
@@ -2030,6 +2131,11 @@ int main(int argc, char **argv) {
     bw.info() << std::endl
               << "Iterations per transfer size = " << bw.number_iterations
               << std::endl;
+    if (bw.number_samples > 1) {
+      bw.info() << "Samples per transfer size = " << bw.number_samples
+                << ", each value printed is the median of the samples"
+                << std::endl;
+    }
 
     bw.device_buffers.resize(bw.benchmark->_devices.size());
     bw.device_buffers_bidir.resize(bw.benchmark->_devices.size());

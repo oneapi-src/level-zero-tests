@@ -169,8 +169,8 @@ void ZeBandwidth::test_all_host(void) {
       const numa_support::ScopedCpuBind target_bind(host_numa_nodes[target]);
       report_cpu_bind(target_bind, host_numa_nodes[target]);
 
-      long double measured_nsec = 0.0L;
-      long double overlap_nsec = 0.0L;
+      std::vector<long double> measured_nsec(number_samples, 0.0L);
+      std::vector<long double> overlap_nsec(number_samples, 0.0L);
       size_t measured_bytes = 0;
       std::vector<uint32_t> silent_devices;
 
@@ -270,52 +270,56 @@ void ZeBandwidth::test_all_host(void) {
 
       Timer<std::chrono::nanoseconds::period> timer;
 
-      for (uint32_t i = 0; i < warmup_iterations + number_iterations; i++) {
-        for (auto device_id : device_ids) {
-          if (use_event_timer) {
-            SUCCESS_OR_TERMINATE(zeEventHostReset(measured_event[device_id]));
+      for (uint32_t sample = 0; sample < number_samples; sample++) {
+        const uint32_t warmup = sample_warmup(sample);
+        for (uint32_t i = 0; i < warmup + number_iterations; i++) {
+          for (auto device_id : device_ids) {
+            if (use_event_timer) {
+              SUCCESS_OR_TERMINATE(zeEventHostReset(measured_event[device_id]));
+              if (second_queue) {
+                SUCCESS_OR_TERMINATE(zeEventHostReset(other_event[device_id]));
+              }
+            }
+            benchmark->commandQueueExecuteCommandList(
+                measured_queue[device_id], 1, &measured_list[device_id]);
             if (second_queue) {
-              SUCCESS_OR_TERMINATE(zeEventHostReset(other_event[device_id]));
+              benchmark->commandQueueExecuteCommandList(
+                  other_queue[device_id], 1, &other_list[device_id]);
             }
           }
-          benchmark->commandQueueExecuteCommandList(
-              measured_queue[device_id], 1, &measured_list[device_id]);
-          if (second_queue) {
-            benchmark->commandQueueExecuteCommandList(other_queue[device_id], 1,
-                                                      &other_list[device_id]);
+
+          timer.start();
+          signal_wait_events(target);
+
+          // The target is drained first so that its host timer is not extended
+          // by the longer interfering copies on the other devices.
+          benchmark->commandQueueSynchronize(measured_queue[target]);
+          timer.end();
+
+          for (auto device_id : device_ids) {
+            if (device_id != target) {
+              benchmark->commandQueueSynchronize(measured_queue[device_id]);
+            }
+            if (second_queue) {
+              benchmark->commandQueueSynchronize(other_queue[device_id]);
+            }
           }
+
+          if (i >= warmup) {
+            if (use_event_timer) {
+              measured_nsec[sample] +=
+                  event_time_nsec(measured_event[target], target);
+            } else {
+              measured_nsec[sample] += timer.period_minus_overhead();
+            }
+            if (report_coverage) {
+              overlap_nsec[sample] += event_overlap_nsec(
+                  measured_event[target], other_event[target], target);
+            }
+          }
+
+          reset_wait_events();
         }
-
-        timer.start();
-        signal_wait_events(target);
-
-        // The target is drained first so that its host timer is not extended
-        // by the longer interfering copies on the other devices.
-        benchmark->commandQueueSynchronize(measured_queue[target]);
-        timer.end();
-
-        for (auto device_id : device_ids) {
-          if (device_id != target) {
-            benchmark->commandQueueSynchronize(measured_queue[device_id]);
-          }
-          if (second_queue) {
-            benchmark->commandQueueSynchronize(other_queue[device_id]);
-          }
-        }
-
-        if (i >= warmup_iterations) {
-          if (use_event_timer) {
-            measured_nsec += event_time_nsec(measured_event[target], target);
-          } else {
-            measured_nsec += timer.period_minus_overhead();
-          }
-          if (report_coverage) {
-            overlap_nsec += event_overlap_nsec(measured_event[target],
-                                               other_event[target], target);
-          }
-        }
-
-        reset_wait_events();
       }
 
       for (auto device_id : device_ids) {
@@ -332,22 +336,25 @@ void ZeBandwidth::test_all_host(void) {
 
       free_all_host_buffers(second_queue);
 
-      calculate_metrics(measured_nsec,
-                        static_cast<long double>(measured_bytes) *
-                            number_iterations,
-                        total_bandwidth, total_latency);
-      long double coverage = 0.0L;
-      if (report_coverage && measured_nsec > 0.0L) {
-        coverage = overlap_nsec / measured_nsec;
+      for (uint32_t sample = 0; sample < number_samples; sample++) {
+        calculate_metrics(measured_nsec[sample],
+                          static_cast<long double>(measured_bytes) *
+                              number_iterations,
+                          total_bandwidth, total_latency);
+        long double coverage = 0.0L;
+        if (report_coverage && measured_nsec[sample] > 0.0L) {
+          coverage = overlap_nsec[sample] / measured_nsec[sample];
+        }
+        print_results(measured_bytes, total_bandwidth, total_latency,
+                      "\t[Device " + std::to_string(target) + " ",
+                      report_coverage ? "coverage" : nullptr, coverage);
+        if (report_coverage && coverage < 0.95L) {
+          std::cerr << "\tWARNING: the measured copy was contended by the "
+                       "opposite direction for only "
+                    << std::setprecision(3) << coverage << " of its duration\n";
+        }
       }
-      print_results(measured_bytes, total_bandwidth, total_latency,
-                    "\t[Device " + std::to_string(target) + " ",
-                    report_coverage ? "coverage" : nullptr, coverage);
-      if (report_coverage && coverage < 0.95L) {
-        std::cerr << "\tWARNING: the measured copy was contended by the "
-                     "opposite direction for only "
-                  << std::setprecision(3) << coverage << " of its duration\n";
-      }
+      print_sample_medians();
     }
   }
 
