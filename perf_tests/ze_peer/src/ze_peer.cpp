@@ -29,6 +29,11 @@ first compute engine in the device.
   -b                          run bidirectional mode. Default: Not set.
   -c                          run continuously until hitting CTRL+C. Default: Not set.
   -i                          number of iterations to run. Default: 50.
+  --samples                   number of samples, each of -i iterations. Every result
+                              line is the median of its own values in the samples, so
+                              a total line is not recomputed from the other medians.
+                              At most 1000. Not supported by the --parallel_* tests.
+                              Default: 1.
   -z                          size to run in bytes. Default: 8 B to 268435456 (256 MB)
   -v                          validate data (only 1 iteration is executed). Default: Not set.
   -t                          type of transfer to measure
@@ -134,6 +139,7 @@ bool ZePeer::use_kernel = false;
 bool ZePeer::all_to_one = false;
 bool ZePeer::one_to_all = false;
 uint32_t ZePeer::number_iterations = 50;
+uint32_t ZePeer::number_samples = 1;
 
 const size_t max_elems = 268435456; /* 256 MB */
 
@@ -154,6 +160,23 @@ size_t parse_size(const char *option, int i, int argc, char **argv) {
     exit(-1);
   }
   return static_cast<size_t>(size);
+}
+
+uint32_t parse_count(const char *option, int i, int argc, char **argv,
+                     uint32_t max_count) {
+  const char *value = (i + 1 < argc) ? argv[i + 1] : "";
+  char *end = nullptr;
+  errno = 0;
+  const unsigned long long count = isdigit(static_cast<unsigned char>(value[0]))
+                                       ? strtoull(value, &end, 10)
+                                       : 0;
+  if (count == 0 || end == nullptr || *end != '\0' || errno == ERANGE ||
+      count > max_count) {
+    std::cerr << "[ERROR] " << option << ": '" << value
+              << "' is not a whole number from 1 to " << max_count << "\n";
+    exit(-1);
+  }
+  return static_cast<uint32_t>(count);
 }
 
 template <typename T> inline constexpr uint32_t to_u32(T val) {
@@ -600,6 +623,9 @@ int main(int argc, char **argv) {
       ZePeer::use_immediate_cmdlist = false;
     } else if (strcmp(argv[i], "--useEvents") == 0) {
       ZePeer::use_event_timer = true;
+    } else if (strcmp(argv[i], "--samples") == 0) {
+      ZePeer::number_samples = parse_count("--samples", i, argc, argv, 1000);
+      i++;
     } else if (strcmp(argv[i], "--kernel") == 0) {
       ZePeer::use_kernel = true;
     } else if (strcmp(argv[i], "--all_to_one") == 0) {
@@ -617,6 +643,15 @@ int main(int argc, char **argv) {
                                   ZePeer::parallel_copy_to_pair_targets)) {
     std::cerr << "[ERROR] --useEvents supports only single pair, IPC, all "
                  "to one and one to all tests\n";
+    exit(-1);
+  }
+
+  if (ZePeer::number_samples > 1 &&
+      (ZePeer::parallel_copy_to_single_target ||
+       ZePeer::parallel_copy_to_multiple_targets ||
+       ZePeer::parallel_copy_to_pair_targets)) {
+    std::cerr << "[ERROR] --samples is not supported by the --parallel_* "
+                 "tests\n";
     exit(-1);
   }
 
@@ -638,8 +673,8 @@ int main(int argc, char **argv) {
         queue_placement_set || ZePeer::parallel_divide_buffers) {
       std::cerr << "[ERROR] --all_to_one and --one_to_all run alone, with "
                    "immediate command lists, on all devices, bandwidth "
-                   "only. Options: -o, -z, -i, -c, -v, -u, --kernel, "
-                   "--useEvents\n";
+                   "only. Options: -o, -z, -i, --samples, -c, -v, -u, "
+                   "--kernel, --useEvents\n";
       exit(-1);
     }
     ZePeer peerQueryDevices(&num_devices);

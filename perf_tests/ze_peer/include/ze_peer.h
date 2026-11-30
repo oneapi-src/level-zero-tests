@@ -238,6 +238,11 @@ public:
   void print_value(peer_test_t test_type, size_t buffer_size, long double value,
                    const std::string &label);
 
+  void write_value(peer_test_t test_type, size_t buffer_size, long double value,
+                   const std::string &label);
+
+  bool next_sample();
+
   static long double bandwidth_gbps(size_t buffer_size, long double time_us);
 
   void bidirectional_append_copies(uint32_t remote_device_id,
@@ -320,5 +325,18 @@ public:
   static constexpr size_t host_chunk_size = 64 * 1024 * 1024;
 
   static uint32_t number_iterations;
+  static uint32_t number_samples;
+
+  // With --samples, the lines of every sample are kept and the median of
+  // each line is printed after the last sample.
+  struct sample_line_t {
+    peer_test_t test_type;
+    size_t buffer_size;
+    std::string label;
+    std::vector<long double> values;
+  };
+  std::vector<sample_line_t> sample_lines;
+  size_t sample_line_index = 0;
+  uint32_t sample_index = 0;
   uint32_t warm_up_iterations = number_iterations / 5;
 };

@@ -295,6 +295,37 @@ void ZePeer::print_results(bool bidirectional, peer_test_t test_type,
 
 void ZePeer::print_value(peer_test_t test_type, size_t buffer_size,
                          long double value, const std::string &label) {
+  if (number_samples <= 1) {
+    write_value(test_type, buffer_size, value, label);
+    return;
+  }
+  if (sample_index == 0) {
+    sample_lines.push_back({test_type, buffer_size, label, {}});
+  }
+  sample_lines[sample_line_index++].values.push_back(value);
+}
+
+bool ZePeer::next_sample() {
+  sample_line_index = 0;
+  if (++sample_index < number_samples) {
+    return true;
+  }
+  for (auto &line : sample_lines) {
+    auto &values = line.values;
+    std::sort(values.begin(), values.end());
+    const size_t middle = values.size() / 2;
+    const long double median = (values.size() % 2)
+                                   ? values[middle]
+                                   : (values[middle - 1] + values[middle]) / 2;
+    write_value(line.test_type, line.buffer_size, median, line.label);
+  }
+  sample_lines.clear();
+  sample_index = 0;
+  return false;
+}
+
+void ZePeer::write_value(peer_test_t test_type, size_t buffer_size,
+                         long double value, const std::string &label) {
   size_t buffer_size_formatted;
   std::string buffer_format_str;
 

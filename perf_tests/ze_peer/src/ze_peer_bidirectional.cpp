@@ -161,7 +161,7 @@ void ZePeer::bidirectional_perform_copy(
     bidirectional_print_results(remote_device_id, local_device_id, test_type,
                                 transfer_type, buffer_size, time_usec,
                                 local_time_usec, remote_time_usec);
-  } while (run_continuously);
+  } while (next_sample() || run_continuously);
 
   SUCCESS_OR_TERMINATE(zeCommandListReset(local_command_list));
   SUCCESS_OR_TERMINATE(zeCommandListReset(remote_command_list));
@@ -248,7 +248,7 @@ void ZePeer::bidirectional_perform_copy_immediate(
     bidirectional_print_results(remote_device_id, local_device_id, test_type,
                                 transfer_type, buffer_size, time_usec,
                                 local_time_usec, remote_time_usec);
-  } while (run_continuously);
+  } while (next_sample() || run_continuously);
 
   if (use_event_timer) {
     SUCCESS_OR_TERMINATE(zeEventDestroy(local_timestamp_event));

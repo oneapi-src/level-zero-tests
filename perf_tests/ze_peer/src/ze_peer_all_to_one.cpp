@@ -127,7 +127,7 @@ bool ZePeer::bandwidth_all_to_one(peer_transfer_t transfer_type,
                         " )");
       }
     }
-  } while (run_continuously);
+  } while (next_sample() || run_continuously);
 
   bool passed = true;
   for (PeerCopy &copy : copies) {

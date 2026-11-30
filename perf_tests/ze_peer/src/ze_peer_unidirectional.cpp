@@ -97,7 +97,7 @@ void ZePeer::perform_copy(peer_test_t test_type,
     } else {
       print_results(false, test_type, buffer_size, timer);
     }
-  } while (run_continuously);
+  } while (next_sample() || run_continuously);
 
   SUCCESS_OR_TERMINATE(zeCommandListReset(command_list));
 
@@ -150,7 +150,7 @@ void ZePeer::perform_copy_immediate(peer_test_t test_type,
     } else {
       print_results(false, test_type, buffer_size, timer);
     }
-  } while (run_continuously);
+  } while (next_sample() || run_continuously);
 
   SUCCESS_OR_TERMINATE(zeCommandListReset(command_list));
 

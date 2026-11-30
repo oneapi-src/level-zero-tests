@@ -21,6 +21,11 @@ first compute engine in the device.
   -b                          run bidirectional mode. Default: Not set.
   -c                          run continuously until hitting CTRL+C. Default: Not set.
   -i                          number of iterations to run. Default: 50.
+  --samples                   number of samples, each of -i iterations. Every result
+                              line is the median of its own values in the samples, so
+                              a total line is not recomputed from the other medians.
+                              At most 1000. Not supported by the --parallel_* tests.
+                              Default: 1.
   -z                          size to run in bytes. Default: 8 B to 268435456 (256 MB)
   -v                          validate data (only 1 iteration is executed). Default: Not set.
   -t                          type of transfer to measure
@@ -217,4 +222,15 @@ the devices.
 ```
 ./ze_peer --all_to_one -o write -z 536870912 --useEvents
 ./ze_peer --one_to_all -o read -z 536870912 --useEvents --kernel
+```
+
+## Samples
+
+`--samples N` repeats the measurement of `-i` iterations N times and prints
+the median of the N results of every line. Each line takes its own median, so
+the total line of a bidirectional test is not recomputed from the medians of
+the two directions. A run with 512 MB copies, 16 copies per sample
+(`-i 16`) and the median of 3 samples (`--samples 3`):
+```
+./ze_peer -t transfer_bw -o write -s 0 -d 1 -z 536870912 -i 16 --samples 3 --useEvents
 ```
