@@ -1,6 +1,6 @@
 /*
  *
- * Copyright (C) 2019-2025 Intel Corporation
+ * Copyright (C) 2019-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  *
@@ -89,6 +89,101 @@ INSTANTIATE_TEST_SUITE_P(
         ::testing::Values(ZE_COMMAND_QUEUE_MODE_DEFAULT,
                           ZE_COMMAND_QUEUE_MODE_SYNCHRONOUS,
                           ZE_COMMAND_QUEUE_MODE_ASYNCHRONOUS),
+        ::testing::Values(ZE_COMMAND_QUEUE_PRIORITY_NORMAL,
+                          ZE_COMMAND_QUEUE_PRIORITY_PRIORITY_LOW,
+                          ZE_COMMAND_QUEUE_PRIORITY_PRIORITY_HIGH)));
+
+class zeCommandQueueGetDescriptorTests
+    : public ::testing::Test,
+      public ::testing::WithParamInterface<
+          std::tuple<ze_command_queue_flags_t, ze_command_queue_mode_t,
+                     ze_command_queue_priority_t>> {
+protected:
+  void SetUp() override {
+    if (lzt::get_api_version(lzt::get_default_driver()) < ZE_API_VERSION_1_17) {
+      GTEST_SKIP() << "zeCommandQueueGet* requires API version 1.17";
+    }
+    ASSERT_NE(nullptr, get_flags_)
+        << "Driver supports API version 1.17 but the loader does not export "
+           "zeCommandQueueGetFlags";
+    ASSERT_NE(nullptr, get_mode_)
+        << "Driver supports API version 1.17 but the loader does not export "
+           "zeCommandQueueGetMode";
+    ASSERT_NE(nullptr, get_priority_)
+        << "Driver supports API version 1.17 but the loader does not export "
+           "zeCommandQueueGetPriority";
+    const auto [flags, mode, priority] = GetParam();
+    command_queue = lzt::create_command_queue(
+        lzt::get_default_context(), lzt::zeDevice::get_instance()->get_device(),
+        flags, mode, priority, 0, 0);
+    ASSERT_NE(nullptr, command_queue);
+  }
+
+  void TearDown() override {
+    if (command_queue != nullptr) {
+      lzt::destroy_command_queue(command_queue);
+    }
+  }
+
+  const decltype(&zeCommandQueueGetFlags) get_flags_ =
+      LZT_LOADER_FUNCTION(zeCommandQueueGetFlags);
+  const decltype(&zeCommandQueueGetMode) get_mode_ =
+      LZT_LOADER_FUNCTION(zeCommandQueueGetMode);
+  const decltype(&zeCommandQueueGetPriority) get_priority_ =
+      LZT_LOADER_FUNCTION(zeCommandQueueGetPriority);
+  ze_command_queue_handle_t command_queue = nullptr;
+};
+
+class zeCommandQueueGetFlagsTests : public zeCommandQueueGetDescriptorTests {};
+
+LZT_TEST_P(
+    zeCommandQueueGetFlagsTests,
+    GivenCommandQueueCreatedWithFlagsWhenGettingFlagsThenCreationFlagsAreReturned) {
+  ze_command_queue_flags_t flags = ZE_COMMAND_QUEUE_FLAG_FORCE_UINT32;
+  EXPECT_ZE_RESULT_SUCCESS(get_flags_(command_queue, &flags));
+  EXPECT_EQ(std::get<0>(GetParam()), flags);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    CommandQueueFlags, zeCommandQueueGetFlagsTests,
+    ::testing::Combine(::testing::Values(0,
+                                         ZE_COMMAND_QUEUE_FLAG_EXPLICIT_ONLY),
+                       ::testing::Values(ZE_COMMAND_QUEUE_MODE_DEFAULT),
+                       ::testing::Values(ZE_COMMAND_QUEUE_PRIORITY_NORMAL)));
+
+class zeCommandQueueGetModeTests : public zeCommandQueueGetDescriptorTests {};
+
+LZT_TEST_P(
+    zeCommandQueueGetModeTests,
+    GivenCommandQueueCreatedWithModeWhenGettingModeThenCreationModeIsReturned) {
+  ze_command_queue_mode_t mode = ZE_COMMAND_QUEUE_MODE_FORCE_UINT32;
+  EXPECT_ZE_RESULT_SUCCESS(get_mode_(command_queue, &mode));
+  EXPECT_EQ(std::get<1>(GetParam()), mode);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    CommandQueueModes, zeCommandQueueGetModeTests,
+    ::testing::Combine(::testing::Values(0),
+                       ::testing::Values(ZE_COMMAND_QUEUE_MODE_DEFAULT,
+                                         ZE_COMMAND_QUEUE_MODE_SYNCHRONOUS,
+                                         ZE_COMMAND_QUEUE_MODE_ASYNCHRONOUS),
+                       ::testing::Values(ZE_COMMAND_QUEUE_PRIORITY_NORMAL)));
+
+class zeCommandQueueGetPriorityTests : public zeCommandQueueGetDescriptorTests {
+};
+
+LZT_TEST_P(
+    zeCommandQueueGetPriorityTests,
+    GivenCommandQueueCreatedWithPriorityWhenGettingPriorityThenCreationPriorityIsReturned) {
+  ze_command_queue_priority_t priority = ZE_COMMAND_QUEUE_PRIORITY_FORCE_UINT32;
+  EXPECT_ZE_RESULT_SUCCESS(get_priority_(command_queue, &priority));
+  EXPECT_EQ(std::get<2>(GetParam()), priority);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    CommandQueuePriorities, zeCommandQueueGetPriorityTests,
+    ::testing::Combine(
+        ::testing::Values(0), ::testing::Values(ZE_COMMAND_QUEUE_MODE_DEFAULT),
         ::testing::Values(ZE_COMMAND_QUEUE_PRIORITY_NORMAL,
                           ZE_COMMAND_QUEUE_PRIORITY_PRIORITY_LOW,
                           ZE_COMMAND_QUEUE_PRIORITY_PRIORITY_HIGH)));

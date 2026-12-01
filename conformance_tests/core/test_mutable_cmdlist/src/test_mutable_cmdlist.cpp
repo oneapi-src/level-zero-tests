@@ -1,6 +1,6 @@
 /*
  *
- * Copyright (C) 2024-2025 Intel Corporation
+ * Copyright (C) 2024-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  *
@@ -1789,5 +1789,78 @@ LZT_TEST_F(
   lzt::free_memory(buffer);
   lzt::free_memory(mutated_buffer);
 }
+
+enum class IsMutableApi { Exp, Ext };
+
+class zeMutableCommandListIsMutableTests
+    : public ::testing::TestWithParam<IsMutableApi> {
+protected:
+  void SetUp() override {
+    const char *extension_name = nullptr;
+    ze_api_version_t min_api_version = {};
+    switch (GetParam()) {
+    case IsMutableApi::Exp:
+      extension_name = ZE_MUTABLE_COMMAND_LIST_EXP_NAME;
+      min_api_version = ZE_API_VERSION_1_17;
+      is_mutable_ = LZT_LOADER_FUNCTION(zeCommandListIsMutableExp);
+      break;
+    case IsMutableApi::Ext:
+      extension_name = ZE_MUTABLE_COMMAND_LIST_EXT_NAME;
+      min_api_version = ZE_API_VERSION_1_20;
+      is_mutable_ = LZT_LOADER_FUNCTION(zeCommandListIsMutableExt);
+      break;
+    }
+    if (lzt::get_api_version(lzt::get_default_driver()) < min_api_version) {
+      GTEST_SKIP() << "Requires API version "
+                   << ZE_MAJOR_VERSION(min_api_version) << "."
+                   << ZE_MINOR_VERSION(min_api_version);
+    }
+    if (!lzt::check_if_extension_supported(lzt::get_default_driver(),
+                                           extension_name)) {
+      GTEST_SKIP() << "Extension " << extension_name << " not supported";
+    }
+    ASSERT_NE(nullptr, is_mutable_)
+        << "Driver supports " << extension_name
+        << " but the loader does not export its IsMutable function";
+  }
+
+  decltype(&zeCommandListIsMutableExt) is_mutable_ = nullptr;
+};
+
+LZT_TEST_P(zeMutableCommandListIsMutableTests,
+           GivenMutableCommandListWhenCheckingIsMutableThenTrueIsReturned) {
+  ze_mutable_command_list_exp_desc_t exp_desc = {
+      ZE_STRUCTURE_TYPE_MUTABLE_COMMAND_LIST_EXP_DESC, nullptr, 0};
+  ze_mutable_command_list_ext_desc_t ext_desc = {
+      ZE_STRUCTURE_TYPE_MUTABLE_COMMAND_LIST_EXT_DESC, nullptr, 0};
+  const void *mutable_desc = GetParam() == IsMutableApi::Exp
+                                 ? static_cast<const void *>(&exp_desc)
+                                 : &ext_desc;
+  auto command_list = lzt::create_command_list(
+      lzt::get_default_context(), lzt::zeDevice::get_instance()->get_device(),
+      mutable_desc, 0, 0);
+  ASSERT_NE(nullptr, command_list);
+  ze_bool_t is_mutable = false;
+  EXPECT_ZE_RESULT_SUCCESS(is_mutable_(command_list, &is_mutable));
+  EXPECT_TRUE(is_mutable);
+  lzt::destroy_command_list(command_list);
+}
+
+LZT_TEST_P(
+    zeMutableCommandListIsMutableTests,
+    GivenCommandListCreatedWithoutMutableExtensionWhenCheckingIsMutableThenFalseIsReturned) {
+  auto command_list = lzt::create_command_list();
+  ze_bool_t is_mutable = true;
+  EXPECT_ZE_RESULT_SUCCESS(is_mutable_(command_list, &is_mutable));
+  EXPECT_FALSE(is_mutable);
+  lzt::destroy_command_list(command_list);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    zeMutableCommandListIsMutableTests, zeMutableCommandListIsMutableTests,
+    ::testing::Values(IsMutableApi::Exp, IsMutableApi::Ext),
+    [](const ::testing::TestParamInfo<IsMutableApi> &info) {
+      return std::string(info.param == IsMutableApi::Exp ? "Exp" : "Ext");
+    });
 
 } // namespace

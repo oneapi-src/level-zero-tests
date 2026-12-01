@@ -220,4 +220,71 @@ LZT_TEST_F(
             get_immediate_priority_(command_list, &priority));
 }
 
+enum class IsMutableApi { Exp, Ext };
+
+class CommandListIsMutableNegativeTests
+    : public ::testing::TestWithParam<IsMutableApi> {
+protected:
+  void SetUp() override {
+    const char *extension_name = nullptr;
+    ze_api_version_t min_api_version = {};
+    switch (GetParam()) {
+    case IsMutableApi::Exp:
+      extension_name = ZE_MUTABLE_COMMAND_LIST_EXP_NAME;
+      min_api_version = ZE_API_VERSION_1_17;
+      is_mutable_ = LZT_LOADER_FUNCTION(zeCommandListIsMutableExp);
+      break;
+    case IsMutableApi::Ext:
+      extension_name = ZE_MUTABLE_COMMAND_LIST_EXT_NAME;
+      min_api_version = ZE_API_VERSION_1_20;
+      is_mutable_ = LZT_LOADER_FUNCTION(zeCommandListIsMutableExt);
+      break;
+    }
+    if (lzt::get_api_version(lzt::get_default_driver()) < min_api_version) {
+      GTEST_SKIP() << "Requires API version "
+                   << ZE_MAJOR_VERSION(min_api_version) << "."
+                   << ZE_MINOR_VERSION(min_api_version);
+    }
+    if (!lzt::check_if_extension_supported(lzt::get_default_driver(),
+                                           extension_name)) {
+      GTEST_SKIP() << "Extension " << extension_name << " not supported";
+    }
+    ASSERT_NE(nullptr, is_mutable_)
+        << "Driver supports " << extension_name
+        << " but the loader does not export its IsMutable function";
+    command_list = lzt::create_command_list();
+  }
+
+  void TearDown() override {
+    if (command_list != nullptr) {
+      lzt::destroy_command_list(command_list);
+    }
+  }
+
+  decltype(&zeCommandListIsMutableExt) is_mutable_ = nullptr;
+  ze_command_list_handle_t command_list = nullptr;
+};
+
+LZT_TEST_P(
+    CommandListIsMutableNegativeTests,
+    GivenInvalidCommandListHandleWhenCheckingIsMutableThenInvalidNullHandleErrorIsReturned) {
+  ze_bool_t is_mutable = false;
+  EXPECT_EQ(ZE_RESULT_ERROR_INVALID_NULL_HANDLE,
+            is_mutable_(nullptr, &is_mutable));
+}
+
+LZT_TEST_P(
+    CommandListIsMutableNegativeTests,
+    GivenInvalidIsMutablePointerWhenCheckingIsMutableThenInvalidNullPointerErrorIsReturned) {
+  EXPECT_EQ(ZE_RESULT_ERROR_INVALID_NULL_POINTER,
+            is_mutable_(command_list, nullptr));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    CommandListIsMutableNegativeTests, CommandListIsMutableNegativeTests,
+    ::testing::Values(IsMutableApi::Exp, IsMutableApi::Ext),
+    [](const ::testing::TestParamInfo<IsMutableApi> &info) {
+      return std::string(info.param == IsMutableApi::Exp ? "Exp" : "Ext");
+    });
+
 } // namespace

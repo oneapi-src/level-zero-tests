@@ -1,6 +1,6 @@
 /*
  *
- * Copyright (C) 2020 Intel Corporation
+ * Copyright (C) 2020-2026 Intel Corporation
  *
  * SPDX-License-Identifier: MIT
  *
@@ -141,6 +141,82 @@ LZT_TEST_F(
 
   lzt::destroy_command_list(command_list);
   lzt::destroy_command_queue(command_queue);
+}
+
+class CommandQueueGetDescriptorNegativeTests : public ::testing::Test {
+protected:
+  void SetUp() override {
+    if (lzt::get_api_version(lzt::get_default_driver()) < ZE_API_VERSION_1_17) {
+      GTEST_SKIP() << "zeCommandQueueGet* requires API version 1.17";
+    }
+    ASSERT_NE(nullptr, get_flags_)
+        << "Driver supports API version 1.17 but the loader does not export "
+           "zeCommandQueueGetFlags";
+    ASSERT_NE(nullptr, get_mode_)
+        << "Driver supports API version 1.17 but the loader does not export "
+           "zeCommandQueueGetMode";
+    ASSERT_NE(nullptr, get_priority_)
+        << "Driver supports API version 1.17 but the loader does not export "
+           "zeCommandQueueGetPriority";
+    command_queue = lzt::create_command_queue();
+  }
+
+  void TearDown() override {
+    if (command_queue != nullptr) {
+      lzt::destroy_command_queue(command_queue);
+    }
+  }
+
+  const decltype(&zeCommandQueueGetFlags) get_flags_ =
+      LZT_LOADER_FUNCTION(zeCommandQueueGetFlags);
+  const decltype(&zeCommandQueueGetMode) get_mode_ =
+      LZT_LOADER_FUNCTION(zeCommandQueueGetMode);
+  const decltype(&zeCommandQueueGetPriority) get_priority_ =
+      LZT_LOADER_FUNCTION(zeCommandQueueGetPriority);
+  ze_command_queue_handle_t command_queue = nullptr;
+};
+
+LZT_TEST_F(
+    CommandQueueGetDescriptorNegativeTests,
+    GivenInvalidCommandQueueHandleWhenGettingFlagsThenInvalidNullHandleErrorIsReturned) {
+  ze_command_queue_flags_t flags = 0;
+  EXPECT_EQ(ZE_RESULT_ERROR_INVALID_NULL_HANDLE, get_flags_(nullptr, &flags));
+}
+
+LZT_TEST_F(
+    CommandQueueGetDescriptorNegativeTests,
+    GivenInvalidFlagsPointerWhenGettingFlagsThenInvalidNullPointerErrorIsReturned) {
+  EXPECT_EQ(ZE_RESULT_ERROR_INVALID_NULL_POINTER,
+            get_flags_(command_queue, nullptr));
+}
+
+LZT_TEST_F(
+    CommandQueueGetDescriptorNegativeTests,
+    GivenInvalidCommandQueueHandleWhenGettingModeThenInvalidNullHandleErrorIsReturned) {
+  ze_command_queue_mode_t mode = ZE_COMMAND_QUEUE_MODE_DEFAULT;
+  EXPECT_EQ(ZE_RESULT_ERROR_INVALID_NULL_HANDLE, get_mode_(nullptr, &mode));
+}
+
+LZT_TEST_F(
+    CommandQueueGetDescriptorNegativeTests,
+    GivenInvalidModePointerWhenGettingModeThenInvalidNullPointerErrorIsReturned) {
+  EXPECT_EQ(ZE_RESULT_ERROR_INVALID_NULL_POINTER,
+            get_mode_(command_queue, nullptr));
+}
+
+LZT_TEST_F(
+    CommandQueueGetDescriptorNegativeTests,
+    GivenInvalidCommandQueueHandleWhenGettingPriorityThenInvalidNullHandleErrorIsReturned) {
+  ze_command_queue_priority_t priority = ZE_COMMAND_QUEUE_PRIORITY_NORMAL;
+  EXPECT_EQ(ZE_RESULT_ERROR_INVALID_NULL_HANDLE,
+            get_priority_(nullptr, &priority));
+}
+
+LZT_TEST_F(
+    CommandQueueGetDescriptorNegativeTests,
+    GivenInvalidPriorityPointerWhenGettingPriorityThenInvalidNullPointerErrorIsReturned) {
+  EXPECT_EQ(ZE_RESULT_ERROR_INVALID_NULL_POINTER,
+            get_priority_(command_queue, nullptr));
 }
 
 } // namespace
