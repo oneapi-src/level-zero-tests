@@ -15,7 +15,8 @@ ze_bandwidth measures the following:
 * Configurable range of transfer size measurements
 * Configurable number of iterations per transfer size
 * Optional repeated samples of those iterations, reported as the median
-* Optional user flag enables verification of first and last byte of every transfer
+* Optional user flag enables verification of every byte of the measured transfer; it reduces
+  the run to a single iteration with no warmup (not applied to the bidirectional copy tests)
 * Engine selection by name (`bcs0`, `ccs0`, ...) per direction
 * Optional GPU timestamp based timing
 * Compute kernel driven transfers as an alternative to copy engine transfers

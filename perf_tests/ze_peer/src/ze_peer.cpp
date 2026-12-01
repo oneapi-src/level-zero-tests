@@ -64,14 +64,14 @@ first compute engine in the device.
                               engines from the source passed with option -s to a single
                               target specified with option -d.
                               By default, copy is made from device 0 to device 1 using
-                              all available engines with compute capability.
+                              all available engines, copy engines included.
                               Extra options: -x
 
   --parallel_multiple_targets Perform parallel copies from the source passed with option -s
                               to the targets specified with option -d, each one using a
                               separate engine specified with option -u.
                               By default, copy is made from device 0 to all other devices,
-                              using all available engines with compute capability.
+                              using all available engines, copy engines included.
                               Extra options: -x, --divide_buffers
 
   --parallel_pair_targets     (Experimental) Perform parallel copies from pairs of source
@@ -98,7 +98,7 @@ first compute engine in the device.
 
   -x                          for unidirectional parallel tests, select where to place the queue
       src                     use queue in source
-      dst                     use queue in source
+      dst                     use queue in destination
 
   --ipc                       perform a copy between two devices, specified by options -s and -d,
                               with each device being managed by a separate process.
