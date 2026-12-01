@@ -177,6 +177,11 @@ private:
                           std::vector<long double> &device_times_nsec,
                           long double &total_time_nsec, bool use_h2d_slot,
                           uint32_t warmup);
+  void copy_fill_pattern(size_t size, std::vector<void *> &source_buffer,
+                         bool source_is_host,
+                         std::vector<void *> &verify_pattern);
+  void copy_check_pattern(size_t size, std::vector<void *> &destination_buffer,
+                          std::vector<void *> &verify_pattern);
   void transfer_bidir_size_test(size_t size, size_t size1,
                                 std::vector<void *> &destination_buffer,
                                 std::vector<void *> &source_buffer,
@@ -206,7 +211,8 @@ private:
                               bool split_kernel, bool source_is_host);
   void kernel_verify_split(size_t bytes_moved, void *host_buffer,
                            void *device_buffer, uint32_t device_id);
-  void kernel_fill_pattern(uint32_t device_id, void *buffer, size_t bytes);
+  void kernel_fill_pattern(uint32_t device_id, void *buffer, size_t bytes,
+                           bool buffer_is_host);
   void kernel_fill_split_patterns(uint32_t device_id, void *host_buffer,
                                   void *device_buffer, size_t bytes);
   void kernel_check_pattern(uint32_t device_id, void *buffer, size_t bytes);

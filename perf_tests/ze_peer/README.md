@@ -22,16 +22,16 @@ first compute engine in the device.
   -c                          run continuously until hitting CTRL+C. Default: Not set.
   -i                          number of iterations to run. Default: 50.
   -w                          number of warmup iterations, run once per size before
-                              the first sample. -v runs no warmup and ignores -w.
-                              Default: -i / 5.
+                              the first sample. Default: -i / 5.
   --samples                   number of samples, each of -i iterations. Every result
                               line is the median of its own values in the samples, so
                               a total line is not recomputed from the other medians.
                               At most 1000. Not supported by the --parallel_* tests.
                               Default: 1.
   -z                          size to run in bytes. Default: 8 B to 268435456 (256 MB)
-  -v                          validate data (only 1 iteration is executed). A mismatch
-                              makes ze_peer exit with 1. Default: Not set.
+  -v                          validate data once, after the timed iterations, so -i,
+                              -w and --samples still apply. A mismatch makes ze_peer
+                              exit with 1. Default: Not set.
   -t                          type of transfer to measure
       transfer_bw             run transfer bandwidth test
       latency                 run latency test
@@ -59,12 +59,35 @@ first compute engine in the device.
                               all available engines, copy engines included.
                               Extra options: -x
 
-  --parallel_multiple_targets  Perform parallel copies from the source passed with option -s
+  --parallel_multiple_targets Perform parallel copies from the source passed with option -s
                               to the targets specified with option -d, each one using a
                               separate engine specified with option -u.
                               By default, copy is made from device 0 to all other devices,
                               using all available engines, copy engines included.
-                              Extra options: -x
+                              Extra options: -x, --divide_buffers
+
+  --parallel_pair_targets     (Experimental) Perform parallel copies from pairs of source
+                              and targets each one using a separate engine specified with
+                              option -u. Accepts a comma-separated list of pair devices,
+                              with source and destination pairs defined with a colon.
+                              Example pair list: src1:dst1,src2:dst2
+                              Extra options: -x, --divide_buffers
+
+  --all_to_one                For every device as the one device, all other devices
+                              copy to it (-o write) or from it (-o read) at the same
+                              time, each copy with its own buffers and command list.
+                              Bandwidth only. Prints the total of all copies, timed
+                              from their common start until the last one completes,
+                              and with --useEvents also each copy, timed with GPU
+                              timestamps. Extra options: -u, --kernel, --useEvents
+
+  --one_to_all                Like --all_to_one, but the one device copies to (-o write)
+                              or from (-o read) every other device. Its copies use
+                              the engines passed with -u in turn.
+
+  --divide_buffers            for parallel multiple targets test, divide buffers across available
+                              engines specified with option -u.
+
   -x                          for unidirectional parallel tests, select where to place the queue
       src                     use queue in source
       dst                     use queue in destination
@@ -257,8 +280,7 @@ the two directions. A run with 512 MB copies, 16 copies per sample
 ## Warmup
 
 `-w N` runs N untimed copies once for every size, before its first sample.
-The default is one fifth of `-i`. `-v` runs no warmup and one iteration,
-whatever `-w` is. A read of 512 MB, with 100 untimed copies and then 4
+The default is one fifth of `-i`. A read of 512 MB, with 100 untimed copies and then 4
 samples of 16 copies each:
 ```
 ./ze_peer -t transfer_bw -o read -s 0 -d 1 -z 536870912 -i 16 --samples 4 -w 100 --useEvents

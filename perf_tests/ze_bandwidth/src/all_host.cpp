@@ -187,7 +187,7 @@ void ZeBandwidth::test_all_host(void) {
           kernel_fill_pattern(target,
                               source_is_host ? host_buffers[target]
                                              : device_buffers[target],
-                              size);
+                              size, source_is_host);
         }
       }
 

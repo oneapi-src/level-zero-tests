@@ -15,8 +15,8 @@ ze_bandwidth measures the following:
 * Configurable range of transfer size measurements
 * Configurable number of iterations per transfer size
 * Optional repeated samples of those iterations, reported as the median
-* Optional user flag enables verification of every byte of the measured transfer; it reduces
-  the run to a single iteration with no warmup (not applied to the bidirectional copy tests)
+* Optional user flag enables verification of every byte of the measured transfer, checked once
+  after the timed iterations (not applied to the bidirectional copy tests)
 * Engine selection by name (`bcs0`, `ccs0`, ...) per direction
 * Optional GPU timestamp based timing
 * Compute kernel driven transfers as an alternative to copy engine transfers
@@ -28,6 +28,7 @@ Default Settings:
 * Both Host->Device and Device->Host memory transfer measurments performed
 * Verification option disabled
 * iterations per transfer size = 500
+* warmup iterations per transfer size = 100
 * transfer size range:  1 byte up to 2^28 bytes, with doubling in size per test case
 * timing taken with the host timer
 
@@ -56,7 +57,8 @@ To use command line option features:
       host_to_all_bidir_kernel         with -d; it also covers the
                                        all_to_host direction, see below
                             [default:  h2d and d2h]
-  -v                       enable verification
+  -v                       check the data once, after the timed
+                            iterations; -i, -w and --samples still apply
                             [default:  disabled]
   -i                       set number of iterations per transfer
                             [default:  500]
@@ -64,7 +66,7 @@ To use command line option features:
                             [default:  100]
   --samples N              measure the -i iterations N times after one
                             warmup; every value printed is the median of
-                            its own N values. 1 to 1000, not with -v
+                            its own N values. 1 to 1000
                             [default:  1]
   -s                       select only one transfer size (bytes, 64-bit,
                             for example 4294967296 for 4 GB)
@@ -114,9 +116,9 @@ the engines and exits without running anything. The rest differ per test:
 |---|---|---|---|---|---|
 | `h2d` | yes | the measured copy | unused | yes | yes |
 | `d2h` | yes | unused | the measured copy | yes | yes |
-| `bidir` | **no**, silently unverified | the H2D copy | the D2H copy | yes, adds `overlap` | yes |
-| `bidir_h2d` | **no**, silently unverified | the measured copy | the interfering copy | yes, adds `coverage` | yes |
-| `bidir_d2h` | **no**, silently unverified | the interfering copy | the measured copy | yes, adds `coverage` | yes |
+| `bidir` | **no**, a note says so | the H2D copy | the D2H copy | yes, adds `overlap` | yes |
+| `bidir_h2d` | **no**, a note says so | the measured copy | the interfering copy | yes, adds `coverage` | yes |
+| `bidir_d2h` | **no**, a note says so | the interfering copy | the measured copy | yes, adds `coverage` | yes |
 | `h2d_kernel` | yes | the kernel, must be compute | unused | yes | yes |
 | `d2h_kernel` | yes | unused | the kernel, must be compute | yes | yes |
 | `bidir_kernel` | yes | the kernel, must be compute | must name the same engine | yes | yes |
@@ -138,13 +140,12 @@ Notes on the table:
   than substituted.
 * Every timed host buffer is written by the CPU right after allocation, before
   any copy, so a Host->Device copy never reads memory nothing wrote.
-* `-v` sets the iteration count to 1, so a verified run reports a bandwidth
-  figure that includes the first-touch cost and should not be compared against
-  an unverified one.
+* `-v` writes a known pattern into the source before the timed copies and
+  checks the destination after them, so `-i`, `-w` and `--samples` apply as in
+  an unverified run. A host source gets the pattern from the CPU, so the timed
+  copies read a CPU-written source, as in an unverified run.
 * `-v` is accepted but not acted on by `bidir`, `bidir_h2d` and `bidir_d2h`;
   the run prints a note saying so.
-* `-v` cannot be combined with `--samples` above 1, because it runs a single
-  iteration to check the data.
 * `--useEvents` reports an extra column only where a second timed operation
   exists to compare against. The kernel driven tests are a single dispatch, so
   they gain accuracy from `--useEvents` but no extra column.

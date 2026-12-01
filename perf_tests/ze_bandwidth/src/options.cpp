@@ -47,7 +47,8 @@ static const char *usage_str = R"HELP(
                                        so there is no all_to_host variant of it:
                                        host_to_all_bidir_kernel reports both
                                        directions, aggregate and each one
-  -v                       enable verification
+  -v                       check the data once, after the timed
+                            iterations; -i, -w and --samples still apply
                             [default:  disabled]
   -i                       set number of iterations per transfer
                             [default:  500]
@@ -55,7 +56,7 @@ static const char *usage_str = R"HELP(
                             [default:  100]
   --samples N              measure the -i iterations N times after one
                             warmup; every value printed is the median of
-                            its own N values. 1 to 1000, not with -v
+                            its own N values. 1 to 1000
                             [default:  1]
   -s                       select only one transfer size (bytes, 64-bit,
                             for example 4294967296 for 4 GB)
@@ -432,15 +433,9 @@ int ZeBandwidth::parse_arguments(int argc, char **argv) {
     exit(-1);
   }
 
-  if (verify && number_samples > 1) {
-    std::cerr << "-v runs a single iteration to check the data and cannot be "
-                 "combined with --samples\n";
-    exit(-1);
-  }
-
   if (verify && (run_bidirectional || run_bidir_h2d || run_bidir_d2h)) {
     std::cerr << "NOTE: the bidirectional copy tests do not verify their "
-                 "transfers, -v only reduces the iteration count\n";
+                 "transfers, -v has no effect on them\n";
   }
 
   if (enable_engine_names && enable_fixed_ordinal_index) {

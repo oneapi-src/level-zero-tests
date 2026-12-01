@@ -713,22 +713,6 @@ void ZeBandwidth::transfer_size_test(
   auto &queue = use_h2d_slot ? command_queue : command_queue1;
   auto &list = use_h2d_slot ? command_list : command_list1;
 
-  // A host buffer is usable only in its own context, so every device gets its
-  // own copy of the pattern.
-  std::vector<void *> verify_pattern(benchmark->_devices.size(), nullptr);
-  if (verify) {
-    for (auto device_id : device_ids) {
-      benchmark->memoryAllocHost(device_id, buffer_size,
-                                 &verify_pattern[device_id]);
-      char *pattern = static_cast<char *>(verify_pattern[device_id]);
-      for (size_t i = 0; i < buffer_size; i++) {
-        pattern[i] = static_cast<char>(i);
-      }
-      run_verify_copy(device_id, source_buffer[device_id],
-                      verify_pattern[device_id], buffer_size);
-    }
-  }
-
   if (use_immediate_command_list == false) {
     for (auto device_id : device_ids) {
       SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
@@ -866,35 +850,56 @@ void ZeBandwidth::transfer_size_test(
 
     total_time_nsec = timer.period_minus_overhead();
   }
+}
 
-  if (verify) {
-    size_t number_of_errors = 0;
-
-    for (auto device_id : device_ids) {
-      void *readback = nullptr;
-      benchmark->memoryAllocHost(device_id, buffer_size, &readback);
-      run_verify_copy(device_id, readback, destination_buffer[device_id],
-                      buffer_size);
-
-      const char *readback_char = static_cast<const char *>(readback);
-      const char *pattern =
-          static_cast<const char *>(verify_pattern[device_id]);
-      for (size_t i = 0; i < buffer_size; i++) {
-        if (readback_char[i] != pattern[i]) {
-          number_of_errors++;
-        }
-      }
-
-      benchmark->memoryFree(readback);
-      benchmark->memoryFree(verify_pattern[device_id]);
+// A host buffer is usable only in its own context, so every device gets its
+// own copy of the pattern. A host source is written by the CPU, as in an
+// unverified run.
+void ZeBandwidth::copy_fill_pattern(size_t size,
+                                    std::vector<void *> &source_buffer,
+                                    bool source_is_host,
+                                    std::vector<void *> &verify_pattern) {
+  for (auto device_id : device_ids) {
+    benchmark->memoryAllocHost(device_id, size, &verify_pattern[device_id]);
+    char *pattern = static_cast<char *>(verify_pattern[device_id]);
+    for (size_t i = 0; i < size; i++) {
+      pattern[i] = static_cast<char>(i);
     }
-
-    if (number_of_errors > 0) {
-      throw std::runtime_error("Host memory verification failed ");
+    if (source_is_host) {
+      std::memcpy(source_buffer[device_id], pattern, size);
     } else {
-      info() << "Verification successful\n";
+      run_verify_copy(device_id, source_buffer[device_id], pattern, size);
     }
   }
+}
+
+void ZeBandwidth::copy_check_pattern(size_t size,
+                                     std::vector<void *> &destination_buffer,
+                                     std::vector<void *> &verify_pattern) {
+  size_t number_of_errors = 0;
+
+  for (auto device_id : device_ids) {
+    void *readback = nullptr;
+    benchmark->memoryAllocHost(device_id, size, &readback);
+    run_verify_copy(device_id, readback, destination_buffer[device_id], size);
+
+    const char *readback_char = static_cast<const char *>(readback);
+    const char *pattern = static_cast<const char *>(verify_pattern[device_id]);
+    for (size_t i = 0; i < size; i++) {
+      if (readback_char[i] != pattern[i]) {
+        number_of_errors++;
+      }
+    }
+
+    benchmark->memoryFree(readback);
+    benchmark->memoryFree(verify_pattern[device_id]);
+    verify_pattern[device_id] = nullptr;
+  }
+
+  if (number_of_errors > 0) {
+    throw std::runtime_error("Host memory verification failed ");
+  }
+  info() << "Verification successful\n";
 }
 
 //---------------------------------------------------------------------
@@ -1206,10 +1211,19 @@ void ZeBandwidth::test_host2device(void) {
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
     }
 
+    std::vector<void *> verify_pattern(benchmark->_devices.size(), nullptr);
+    if (verify) {
+      copy_fill_pattern(size, host_buffers, true, verify_pattern);
+    }
+
     for (uint32_t sample = 0; sample < number_samples; sample++) {
       transfer_size_test(size, device_buffers, host_buffers,
                          device_times_nsec[sample], total_time_nsec[sample],
                          true, sample_warmup(sample));
+    }
+
+    if (verify) {
+      copy_check_pattern(size, device_buffers, verify_pattern);
     }
 
     info() << "-----------------------------------------------------"
@@ -1270,10 +1284,19 @@ void ZeBandwidth::test_device2host(void) {
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
     }
 
+    std::vector<void *> verify_pattern(benchmark->_devices.size(), nullptr);
+    if (verify) {
+      copy_fill_pattern(size, device_buffers, false, verify_pattern);
+    }
+
     for (uint32_t sample = 0; sample < number_samples; sample++) {
       transfer_size_test(size, host_buffers, device_buffers,
                          device_times_nsec[sample], total_time_nsec[sample],
                          false, sample_warmup(sample));
+    }
+
+    if (verify) {
+      copy_check_pattern(size, host_buffers, verify_pattern);
     }
 
     info() << "-----------------------------------------------------"
@@ -2134,11 +2157,6 @@ int main(int argc, char **argv) {
       default_size <<= 1;
     }
     bw.transfer_size.push_back(bw.transfer_upper_limit);
-
-    if (bw.verify) {
-      bw.number_iterations = 1;
-      bw.warmup_iterations = 0;
-    }
 
     bw.info() << std::endl
               << "Iterations per transfer size = " << bw.number_iterations

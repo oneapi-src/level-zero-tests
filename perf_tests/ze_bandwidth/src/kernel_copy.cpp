@@ -344,12 +344,20 @@ void ZeBandwidth::kernel_transfer_test(size_t size, bool split_direction,
 }
 
 //---------------------------------------------------------------------
-// Pattern helpers for the unidirectional kernel tests. Both stage through a
-// host allocation and the verification queue, so the same code works whether
-// the buffer under test is host or device memory.
+// Pattern helpers for the unidirectional kernel tests. A host buffer gets the
+// pattern from the CPU, as in an unverified run; the rest stage through a host
+// allocation and the verification queue.
 //---------------------------------------------------------------------
 void ZeBandwidth::kernel_fill_pattern(uint32_t device_id, void *buffer,
-                                      size_t bytes) {
+                                      size_t bytes, bool buffer_is_host) {
+  if (buffer_is_host) {
+    unsigned char *buffer_bytes = static_cast<unsigned char *>(buffer);
+    for (size_t offset = 0; offset < bytes; offset++) {
+      buffer_bytes[offset] = static_cast<unsigned char>(offset);
+    }
+    return;
+  }
+
   void *staging = nullptr;
   benchmark->memoryAllocHost(device_id, bytes, &staging);
 
@@ -479,7 +487,7 @@ void ZeBandwidth::test_host2device_kernel(void) {
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
 
       if (verify) {
-        kernel_fill_pattern(device_id, host_buffers[device_id], size);
+        kernel_fill_pattern(device_id, host_buffers[device_id], size, true);
       }
 
       for (uint32_t sample = 0; sample < number_samples; sample++) {
@@ -540,7 +548,7 @@ void ZeBandwidth::test_device2host_kernel(void) {
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
 
       if (verify) {
-        kernel_fill_pattern(device_id, device_buffers[device_id], size);
+        kernel_fill_pattern(device_id, device_buffers[device_id], size, false);
       }
 
       for (uint32_t sample = 0; sample < number_samples; sample++) {

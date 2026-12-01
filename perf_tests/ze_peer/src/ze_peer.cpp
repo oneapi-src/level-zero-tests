@@ -30,16 +30,16 @@ first compute engine in the device.
   -c                          run continuously until hitting CTRL+C. Default: Not set.
   -i                          number of iterations to run. Default: 50.
   -w                          number of warmup iterations, run once per size before
-                              the first sample. -v runs no warmup and ignores -w.
-                              Default: -i / 5.
+                              the first sample. Default: -i / 5.
   --samples                   number of samples, each of -i iterations. Every result
                               line is the median of its own values in the samples, so
                               a total line is not recomputed from the other medians.
                               At most 1000. Not supported by the --parallel_* tests.
                               Default: 1.
   -z                          size to run in bytes. Default: 8 B to 268435456 (256 MB)
-  -v                          validate data (only 1 iteration is executed). A mismatch
-                              makes ze_peer exit with 1. Default: Not set.
+  -v                          validate data once, after the timed iterations, so -i,
+                              -w and --samples still apply. A mismatch makes ze_peer
+                              exit with 1. Default: Not set.
   -t                          type of transfer to measure
       transfer_bw             run transfer bandwidth test
       latency                 run latency test
@@ -280,10 +280,6 @@ bool run_ipc_test(size_t size_to_run, uint32_t remote_device_id,
       if (test_pid == 0) {
         ZePeer peer(remote_device_ids, local_device_ids, pair_device_ids,
                     queues);
-        if (ZePeer::validate_results) {
-          peer.warm_up_iterations = 0;
-          peer.number_iterations = 1;
-        }
 
         peer.bandwidth_latency_ipc(test_type, transfer_type,
                                    false /* is_server */, sv[1], num_elems,
@@ -291,10 +287,6 @@ bool run_ipc_test(size_t size_to_run, uint32_t remote_device_id,
       } else {
         ZePeer peer(remote_device_ids, local_device_ids, pair_device_ids,
                     queues);
-        if (ZePeer::validate_results) {
-          peer.warm_up_iterations = 0;
-          peer.number_iterations = 1;
-        }
 
         peer.bandwidth_latency_ipc(test_type, transfer_type,
                                    true /* is_server */, sv[0], num_elems,
@@ -339,10 +331,6 @@ bool run_test(size_t size_to_run, std::vector<uint32_t> &remote_device_ids,
       num_elems = size_to_run;
     }
     ZePeer peer(remote_device_ids, local_device_ids, pair_device_ids, queues);
-    if (ZePeer::validate_results) {
-      peer.warm_up_iterations = 0;
-      peer.number_iterations = 1;
-    }
 
     if (peer.run_continuously) {
       struct sigaction sigIntHandler;
@@ -743,10 +731,6 @@ int main(int argc, char **argv) {
             num_elems = size_to_run;
           }
           ZePeer peer(one_device_ids, all_device_ids, pair_device_ids, queues);
-          if (ZePeer::validate_results) {
-            peer.warm_up_iterations = 0;
-            peer.number_iterations = 1;
-          }
           if (!peer.bandwidth_all_to_one(
                   static_cast<peer_transfer_t>(transfer_type), num_elems, one,
                   all_device_ids)) {
