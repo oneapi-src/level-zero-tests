@@ -795,7 +795,8 @@ int main(int argc, char **argv) {
     // set default destination devices
     if (remote_device_ids.empty()) {
       if (ZePeer::parallel_copy_to_single_target) {
-        remote_device_ids.push_back(0u);
+        const uint32_t other_device = local_device_ids[0] == 0u ? 1u : 0u;
+        remote_device_ids.push_back(num_devices > 1 ? other_device : 0u);
       } else if (ZePeer::parallel_copy_to_multiple_targets) {
         for (uint32_t remote_device_id = 0; remote_device_id < num_devices;
              remote_device_id++) {

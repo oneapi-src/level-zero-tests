@@ -17,6 +17,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_pair_targets(
   size_t num_engines = queues.size();
   size_t chunk = buffer_size / num_engines;
 
+  parallel_lists.clear();
   size_t queue_index_iter = 0;
   for (auto pair_device_id : pair_device_ids) {
     auto local_device_id = pair_device_id.first;
@@ -96,8 +97,8 @@ void ZePeer::perform_bidirectional_parallel_copy_to_pair_targets(
     total_buffer_size += buffer_size;
   }
 
-  // Close all lists. If the number of queues is less than the number of
-  // destinations, copies are batched.
+  // If the number of queues is less than the number of destinations, copies
+  // are batched, so every list is closed and executed once.
   queue_index_iter = 0;
   for (auto pair_device_id : pair_device_ids) {
     auto local_device_id = pair_device_id.first;
@@ -109,75 +110,29 @@ void ZePeer::perform_bidirectional_parallel_copy_to_pair_targets(
 
     if (divide_buffers) {
       for (size_t e = 0; e < num_engines; e++) {
-        SUCCESS_OR_TERMINATE(zeCommandListClose(
-            ze_peer_devices[local_device_id].engines[queues[e]].second));
-        SUCCESS_OR_TERMINATE(zeCommandListClose(
-            ze_peer_devices[remote_device_id].engines[queues[e]].second));
+        track_parallel_list(
+            ze_peer_devices[local_device_id].engines[queues[e]]);
+        track_parallel_list(
+            ze_peer_devices[remote_device_id].engines[queues[e]]);
       }
     } else {
       uint32_t queue_index =
           queues[queue_index_iter++ % static_cast<uint32_t>(queues.size())];
 
-      SUCCESS_OR_TERMINATE(zeCommandListClose(
-          ze_peer_devices[local_device_id].engines[queue_index].second));
-      SUCCESS_OR_TERMINATE(zeCommandListClose(
-          ze_peer_devices[remote_device_id].engines[queue_index].second));
+      track_parallel_list(
+          ze_peer_devices[local_device_id].engines[queue_index]);
+      track_parallel_list(
+          ze_peer_devices[remote_device_id].engines[queue_index]);
     }
   }
+  close_parallel_lists();
 
   /* Warm up */
   for (uint32_t i = 0U; i < warm_up_iterations; i++) {
-    queue_index_iter = 0;
-    for (auto pair_device_id : pair_device_ids) {
-      auto local_device_id = pair_device_id.first;
-      auto remote_device_id = pair_device_id.second;
-
-      if (local_device_id == remote_device_id) {
-        continue;
-      }
-
-      SUCCESS_OR_TERMINATE(zeEventHostSignal(event));
-
-      if (divide_buffers) {
-        for (size_t e = 0; e < num_engines; e++) {
-          SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-              ze_peer_devices[local_device_id].engines[queues[e]].first, 1,
-              &ze_peer_devices[local_device_id].engines[queues[e]].second,
-              nullptr));
-          SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-              ze_peer_devices[remote_device_id].engines[queues[e]].first, 1,
-              &ze_peer_devices[remote_device_id].engines[queues[e]].second,
-              nullptr));
-
-          SUCCESS_OR_TERMINATE(zeCommandQueueSynchronize(
-              ze_peer_devices[local_device_id].engines[queues[e]].first,
-              std::numeric_limits<uint64_t>::max()));
-          SUCCESS_OR_TERMINATE(zeCommandQueueSynchronize(
-              ze_peer_devices[remote_device_id].engines[queues[e]].first,
-              std::numeric_limits<uint64_t>::max()));
-        }
-      } else {
-        uint32_t queue_index =
-            queues[queue_index_iter++ % static_cast<uint32_t>(queues.size())];
-        SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-            ze_peer_devices[local_device_id].engines[queue_index].first, 1,
-            &ze_peer_devices[local_device_id].engines[queue_index].second,
-            nullptr));
-        SUCCESS_OR_TERMINATE(zeCommandQueueSynchronize(
-            ze_peer_devices[local_device_id].engines[queue_index].first,
-            std::numeric_limits<uint64_t>::max()));
-
-        SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-            ze_peer_devices[remote_device_id].engines[queue_index].first, 1,
-            &ze_peer_devices[remote_device_id].engines[queue_index].second,
-            nullptr));
-        SUCCESS_OR_TERMINATE(zeCommandQueueSynchronize(
-            ze_peer_devices[remote_device_id].engines[queue_index].first,
-            std::numeric_limits<uint64_t>::max()));
-      }
-
-      SUCCESS_OR_TERMINATE(zeEventHostReset(event));
-    }
+    execute_parallel_lists();
+    SUCCESS_OR_TERMINATE(zeEventHostSignal(event));
+    synchronize_parallel_lists();
+    SUCCESS_OR_TERMINATE(zeEventHostReset(event));
   }
 
   Timer<std::chrono::microseconds::period> timer;
@@ -198,40 +153,7 @@ void ZePeer::perform_bidirectional_parallel_copy_to_pair_targets(
   do {
     timer.start();
     for (uint32_t i = 0U; i < number_iterations; i++) {
-      queue_index_iter = 0;
-      for (auto pair_device_id : pair_device_ids) {
-        auto local_device_id = pair_device_id.first;
-        auto remote_device_id = pair_device_id.second;
-
-        if (local_device_id == remote_device_id) {
-          continue;
-        }
-
-        if (divide_buffers) {
-          for (size_t e = 0; e < num_engines; e++) {
-            SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-                ze_peer_devices[local_device_id].engines[queues[e]].first, 1,
-                &ze_peer_devices[local_device_id].engines[queues[e]].second,
-                nullptr));
-            SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-                ze_peer_devices[remote_device_id].engines[queues[e]].first, 1,
-                &ze_peer_devices[remote_device_id].engines[queues[e]].second,
-                nullptr));
-          }
-        } else {
-          uint32_t queue_index =
-              queues[queue_index_iter++ % static_cast<uint32_t>(queues.size())];
-
-          SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-              ze_peer_devices[local_device_id].engines[queue_index].first, 1,
-              &ze_peer_devices[local_device_id].engines[queue_index].second,
-              nullptr));
-          SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-              ze_peer_devices[remote_device_id].engines[queue_index].first, 1,
-              &ze_peer_devices[remote_device_id].engines[queue_index].second,
-              nullptr));
-        }
-      }
+      execute_parallel_lists();
 
       for (auto pair_device_id : pair_device_ids) {
         auto local_device_id = pair_device_id.first;
@@ -650,6 +572,7 @@ void ZePeer::perform_parallel_copy_to_pair_targets(
   size_t num_engines = queues.size();
   size_t chunk = buffer_size / num_engines;
 
+  parallel_lists.clear();
   size_t queue_index_iter = 0;
   for (auto pair_device_id : pair_device_ids) {
     auto local_device_id = pair_device_id.first;
@@ -696,8 +619,8 @@ void ZePeer::perform_parallel_copy_to_pair_targets(
     total_buffer_size += buffer_size;
   }
 
-  // Close all lists. If the number of queues is less than the number of
-  // destinations, copies are batched.
+  // If the number of queues is less than the number of destinations, copies
+  // are batched, so every list is closed and executed once.
   queue_index_iter = 0;
   for (auto pair_device_id : pair_device_ids) {
     auto local_device_id = pair_device_id.first;
@@ -714,70 +637,22 @@ void ZePeer::perform_parallel_copy_to_pair_targets(
 
     if (divide_buffers) {
       for (size_t e = 0; e < num_engines; e++) {
-        ze_command_list_handle_t command_list =
-            ze_peer_devices[device_id].engines[queues[e]].second;
-        SUCCESS_OR_TERMINATE(zeCommandListClose(command_list));
+        track_parallel_list(ze_peer_devices[device_id].engines[queues[e]]);
       }
     } else {
       uint32_t queue_index =
           queues[queue_index_iter++ % static_cast<uint32_t>(queues.size())];
-      ze_command_list_handle_t command_list =
-          ze_peer_devices[device_id].engines[queue_index].second;
-      SUCCESS_OR_TERMINATE(zeCommandListClose(command_list));
+      track_parallel_list(ze_peer_devices[device_id].engines[queue_index]);
     }
   }
+  close_parallel_lists();
 
   /* Warm up */
   for (uint32_t i = 0U; i < warm_up_iterations; i++) {
-    queue_index_iter = 0;
-    for (auto pair_device_id : pair_device_ids) {
-      auto local_device_id = pair_device_id.first;
-      auto remote_device_id = pair_device_id.second;
-
-      if (local_device_id == remote_device_id) {
-        continue;
-      }
-
-      uint32_t device_id = local_device_id;
-      if (use_queue_in_destination) {
-        device_id = remote_device_id;
-      }
-
-      if (divide_buffers) {
-        for (size_t e = 0; e < num_engines; e++) {
-          ze_command_list_handle_t command_list =
-              ze_peer_devices[device_id].engines[queues[e]].second;
-          ze_command_queue_handle_t command_queue =
-              ze_peer_devices[device_id].engines[queues[e]].first;
-          SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-              command_queue, 1, &command_list, nullptr));
-        }
-
-        SUCCESS_OR_TERMINATE(zeEventHostSignal(event));
-
-        for (size_t e = 0; e < num_engines; e++) {
-          ze_command_queue_handle_t command_queue =
-              ze_peer_devices[device_id].engines[queues[e]].first;
-          SUCCESS_OR_TERMINATE(zeCommandQueueSynchronize(
-              command_queue, std::numeric_limits<uint64_t>::max()));
-        }
-      } else {
-        uint32_t queue_index =
-            queues[queue_index_iter++ % static_cast<uint32_t>(queues.size())];
-        ze_command_list_handle_t command_list =
-            ze_peer_devices[device_id].engines[queue_index].second;
-        ze_command_queue_handle_t command_queue =
-            ze_peer_devices[device_id].engines[queue_index].first;
-
-        SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-            command_queue, 1, &command_list, nullptr));
-        SUCCESS_OR_TERMINATE(zeEventHostSignal(event));
-        SUCCESS_OR_TERMINATE(zeCommandQueueSynchronize(
-            command_queue, std::numeric_limits<uint64_t>::max()));
-      }
-
-      SUCCESS_OR_TERMINATE(zeEventHostReset(event));
-    }
+    execute_parallel_lists();
+    SUCCESS_OR_TERMINATE(zeEventHostSignal(event));
+    synchronize_parallel_lists();
+    SUCCESS_OR_TERMINATE(zeEventHostReset(event));
   }
 
   Timer<std::chrono::microseconds::period> timer;
@@ -798,41 +673,7 @@ void ZePeer::perform_parallel_copy_to_pair_targets(
   do {
     timer.start();
     for (uint32_t i = 0U; i < number_iterations; i++) {
-      queue_index_iter = 0;
-      for (auto pair_device_id : pair_device_ids) {
-        auto local_device_id = pair_device_id.first;
-        auto remote_device_id = pair_device_id.second;
-
-        if (local_device_id == remote_device_id) {
-          continue;
-        }
-
-        uint32_t device_id = local_device_id;
-        if (use_queue_in_destination) {
-          device_id = remote_device_id;
-        }
-
-        if (divide_buffers) {
-          for (size_t e = 0; e < num_engines; e++) {
-            ze_command_list_handle_t command_list =
-                ze_peer_devices[device_id].engines[queues[e]].second;
-            ze_command_queue_handle_t command_queue =
-                ze_peer_devices[device_id].engines[queues[e]].first;
-            SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-                command_queue, 1, &command_list, nullptr));
-          }
-        } else {
-          uint32_t queue_index =
-              queues[queue_index_iter++ % static_cast<uint32_t>(queues.size())];
-          ze_command_list_handle_t command_list =
-              ze_peer_devices[device_id].engines[queue_index].second;
-          ze_command_queue_handle_t command_queue =
-              ze_peer_devices[device_id].engines[queue_index].first;
-
-          SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
-              command_queue, 1, &command_list, nullptr));
-        }
-      }
+      execute_parallel_lists();
 
       for (auto pair_device_id : pair_device_ids) {
         auto local_device_id = pair_device_id.first;

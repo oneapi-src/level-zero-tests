@@ -57,6 +57,12 @@ public:
          std::vector<uint32_t> &queues);
   ~ZePeer();
 
+  void track_parallel_list(const std::pair<ze_command_queue_handle_t,
+                                           ze_command_list_handle_t> &engine);
+  void close_parallel_lists();
+  void execute_parallel_lists();
+  void synchronize_parallel_lists();
+
   void perform_parallel_copy_to_single_target(peer_test_t test_type,
                                               peer_transfer_t transfer_type,
                                               uint32_t remote_device_id,
@@ -315,6 +321,9 @@ public:
   std::vector<uint32_t> copy_kernel_group_count;
   std::vector<uint32_t> copy_kernel_group_size;
   std::vector<ze_kernel_handle_t> throttled_copy_kernels;
+  // Regular command lists of a parallel test, each once.
+  std::vector<std::pair<ze_command_queue_handle_t, ze_command_list_handle_t>>
+      parallel_lists;
   std::vector<bool> throttled_kernel_copy;
   ze_ipc_mem_handle_t pIpcHandle = {};
 

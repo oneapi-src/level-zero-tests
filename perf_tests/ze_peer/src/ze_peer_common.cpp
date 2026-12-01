@@ -265,6 +265,35 @@ void ZePeer::append_copy(ze_command_list_handle_t command_list,
       wait_events));
 }
 
+void ZePeer::track_parallel_list(
+    const std::pair<ze_command_queue_handle_t, ze_command_list_handle_t>
+        &engine) {
+  if (std::find(parallel_lists.begin(), parallel_lists.end(), engine) ==
+      parallel_lists.end()) {
+    parallel_lists.push_back(engine);
+  }
+}
+
+void ZePeer::close_parallel_lists() {
+  for (auto &engine : parallel_lists) {
+    SUCCESS_OR_TERMINATE(zeCommandListClose(engine.second));
+  }
+}
+
+void ZePeer::execute_parallel_lists() {
+  for (auto &engine : parallel_lists) {
+    SUCCESS_OR_TERMINATE(zeCommandQueueExecuteCommandLists(
+        engine.first, 1, &engine.second, nullptr));
+  }
+}
+
+void ZePeer::synchronize_parallel_lists() {
+  for (auto &engine : parallel_lists) {
+    SUCCESS_OR_TERMINATE(zeCommandQueueSynchronize(
+        engine.first, std::numeric_limits<uint64_t>::max()));
+  }
+}
+
 void ZePeer::query_engines() {
   for (uint32_t device_index = 0;
        device_index < static_cast<uint32_t>(benchmark->_devices.size());
