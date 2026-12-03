@@ -126,7 +126,6 @@ LZT_TEST(
   lzt::destroy_function(kernel_handle);
   lzt::destroy_module(module_handle);
   lzt::free_memory(context, verify_value);
-  lzt::destroy_context(context);
 }
 
 } // namespace

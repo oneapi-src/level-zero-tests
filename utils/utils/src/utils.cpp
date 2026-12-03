@@ -84,6 +84,7 @@ zes_driver_handle_t get_default_zes_driver() {
 ze_context_handle_t get_default_context() {
   static std::once_flag contextInitializedFlag = {};
   static ze_context_handle_t context = nullptr;
+  static uint32_t owner_pid = 0;
 
   std::call_once(contextInitializedFlag, [&]() {
     ze_result_t result = ZE_RESULT_SUCCESS;
@@ -94,6 +95,20 @@ ze_context_handle_t get_default_context() {
     if (ZE_RESULT_SUCCESS != result) {
       throw std::runtime_error("zeContextCreate failed: " + to_string(result));
     }
+
+    owner_pid = get_process_id();
+    std::atexit([] {
+      if (context == nullptr || get_process_id() != owner_pid) {
+        return;
+      }
+      const ze_result_t result = zeContextDestroy(context);
+      if (result != ZE_RESULT_SUCCESS) {
+        std::cerr << "zeContextDestroy of the default context at exit failed: "
+                  << to_string(result) << std::endl;
+        return;
+      }
+      context = nullptr;
+    });
   });
 
   return context;
