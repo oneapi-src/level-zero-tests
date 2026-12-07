@@ -2081,19 +2081,15 @@ void ZeBandwidth::ze_bandwidth_query_engines() {
 
   validate_additional_devices();
 
-  std::string h2d_label =
-      engine_label(engines, command_queue_group_ordinal, command_queue_index);
-  std::string d2h_label =
-      engine_label(engines, command_queue_group_ordinal1, command_queue_index1);
+  warn_if_directions_share_engine(
+      engine_label(engines, command_queue_group_ordinal, command_queue_index));
 
-  warn_if_directions_share_engine(h2d_label);
-
-  if (copy_offload_hint(command_queue_group_ordinal)) {
-    h2d_label += " with copy offload";
-  }
-  if (copy_offload_hint(command_queue_group_ordinal1)) {
-    d2h_label += " with copy offload";
-  }
+  const std::string h2d_offload = copy_offload_hint(command_queue_group_ordinal)
+                                      ? " with copy offload"
+                                      : "";
+  const std::string d2h_offload =
+      copy_offload_hint(command_queue_group_ordinal1) ? " with copy offload"
+                                                      : "";
 
   resolve_host_placement();
 
@@ -2101,6 +2097,19 @@ void ZeBandwidth::ze_bandwidth_query_engines() {
   device_memory_size.resize(benchmark->_devices.size());
 
   for (auto device_id : device_ids) {
+    const std::vector<EngineId> device_engines =
+        (device_id == device_ids[0])
+            ? engines
+            : enumerate_engines(queue_group_properties(device_id));
+    const std::string h2d_label =
+        engine_label(device_engines, command_queue_group_ordinal,
+                     command_queue_index) +
+        h2d_offload;
+    const std::string d2h_label =
+        engine_label(device_engines, command_queue_group_ordinal1,
+                     command_queue_index1) +
+        d2h_offload;
+
     const DeviceLocation location =
         device_location(benchmark->_devices[device_id]);
     if (!location.pci_address.empty()) {
@@ -2114,24 +2123,29 @@ void ZeBandwidth::ze_bandwidth_query_engines() {
       info() << "\n";
     }
 
-    if (run_host2dev || run_host2dev_kernel) {
+    const bool all_host_one_way = run_all_host && !all_host_bidirectional;
+    const bool all_host_split_kernel =
+        run_all_host && all_host_bidirectional && all_host_use_kernel;
+    if (run_host2dev || run_host2dev_kernel ||
+        (all_host_one_way && all_host_source_is_host)) {
       info() << "[Device " << device_id << "] Running H2D with " << h2d_label
              << " (" << command_queue_group_ordinal << ","
              << command_queue_index << ")\n";
     }
-    if (run_dev2host || run_dev2host_kernel) {
+    if (run_dev2host || run_dev2host_kernel ||
+        (all_host_one_way && !all_host_source_is_host)) {
       info() << "[Device " << device_id << "] Running D2H with " << d2h_label
              << " (" << command_queue_group_ordinal1 << ","
              << command_queue_index1 << ")\n";
     }
-    if (run_bidirectional || run_bidir_h2d || run_bidir_d2h) {
+    if (uses_two_engines()) {
       info() << "[Device " << device_id << "] Running H2D with " << h2d_label
              << " (" << command_queue_group_ordinal << ","
              << command_queue_index << ") and D2H with " << d2h_label << " ("
              << command_queue_group_ordinal1 << "," << command_queue_index1
              << ")\n";
     }
-    if (run_bidirectional_kernel) {
+    if (run_bidirectional_kernel || all_host_split_kernel) {
       info() << "[Device " << device_id
              << "] Running bidirectional split kernel with " << h2d_label
              << " (" << command_queue_group_ordinal << ","
