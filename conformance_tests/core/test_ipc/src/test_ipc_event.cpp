@@ -6,26 +6,27 @@
  *
  */
 
-#include <boost/asio/io_context.hpp>
-
 #include "gtest/gtest.h"
 #include "utils/utils.hpp"
+#include "utils/utils_process.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 #include "test_ipc_event.hpp"
 #include "net/test_ipc_comm.hpp"
-#include <boost/interprocess/sync/named_semaphore.hpp>
+#include "utils/utils_child.hpp"
+#include "utils/utils_interprocess.hpp"
 
-#include <boost/interprocess/shared_memory_object.hpp>
-#include <boost/interprocess/mapped_region.hpp>
-#include <boost/process.hpp>
+#include <filesystem>
 
 #include <level_zero/ze_api.h>
 
 namespace lzt = level_zero_tests;
-namespace bipc = boost::interprocess;
-namespace bp = boost::process::v2;
 namespace {
+
+static std::filesystem::path ipc_event_helper() {
+  return lzt::find_helper_executable("test_ipc_event_helper",
+                                     {std::filesystem::current_path() / "ipc"});
+}
 
 static const ze_event_desc_t defaultEventDesc = {
     ZE_STRUCTURE_TYPE_EVENT_DESC, nullptr, 5, ZE_EVENT_SCOPE_FLAG_HOST,
@@ -173,7 +174,7 @@ static void run_workload(ze_event_handle_t &timestamp_event,
 
   lzt::synchronize(command_queue, std::numeric_limits<uint64_t>::max());
 
-  bipc::named_semaphore semaphore(bipc::open_only, "ipc_event_test_semaphore");
+  auto semaphore = lzt::named_semaphore::open("ipc_event_test_semaphore");
   semaphore.post();
 
   // get time data
@@ -202,14 +203,10 @@ template <lzt::command_list_mode_t Mode>
 static void run_ipc_event_test(parent_test_t parent_test,
                                child_test_t child_test, bool multi_device) {
 #ifdef __linux__
-  bipc::named_semaphore::remove("ipc_event_test_semaphore");
-  bipc::named_semaphore semaphore(bipc::create_only, "ipc_event_test_semaphore",
-                                  0);
+  lzt::named_semaphore::remove("ipc_event_test_semaphore");
+  auto semaphore = lzt::named_semaphore::create("ipc_event_test_semaphore", 0);
 
-  bipc::shared_memory_object::remove("ipc_event_test");
-  // launch child
-  boost::asio::io_context io_ctx;
-  bp::process c(io_ctx, "./ipc/test_ipc_event_helper", {});
+  lzt::shared_memory::remove("ipc_event_test");
 
   ze_result_t result = zeInit(0);
   if (result) {
@@ -254,11 +251,11 @@ static void run_ipc_event_test(parent_test_t parent_test,
   ze_ipc_event_pool_handle_t empty_handle = {};
   shared_data_t test_data = {parent_test, child_test, multi_device, Mode, 0,
                              0,           TEST_SOCK,  empty_handle};
-  bipc::shared_memory_object shm(bipc::create_only, "ipc_event_test",
-                                 bipc::read_write);
-  shm.truncate(sizeof(shared_data_t));
-  bipc::mapped_region region(shm, bipc::read_write);
-  std::memcpy(region.get_address(), &test_data, sizeof(shared_data_t));
+  auto region =
+      lzt::shared_memory::create("ipc_event_test", sizeof(shared_data_t));
+  std::memcpy(region.data(), &test_data, sizeof(shared_data_t));
+
+  lzt::process c(ipc_event_helper(), {});
 
   lzt::send_ipc_handle(hIpcEventPool);
   uint64_t startTime = 0;
@@ -280,20 +277,20 @@ static void run_ipc_event_test(parent_test_t parent_test,
     FAIL() << "Fatal test error";
   }
 
-  c.wait(); // wait for the process to exit
-  ASSERT_EQ(c.exit_code(), 0);
-  if (parent_test == PARENT_TEST_QUERY_EVENT_STATUS) {
-    EXPECT_ZE_RESULT_SUCCESS(zeEventQueryStatus(hEvent));
-  }
-  if (parent_test == PARENT_TEST_HOST_LAUNCHES_KERNEL) {
-    // ensure the timestamps match
-    std::memcpy(&test_data, region.get_address(), sizeof(shared_data_t));
-    EXPECT_EQ(test_data.start_time, startTime);
-    EXPECT_EQ(test_data.end_time, endTime);
+  if (lzt::expect_child_exit(c)) {
+    if (parent_test == PARENT_TEST_QUERY_EVENT_STATUS) {
+      EXPECT_ZE_RESULT_SUCCESS(zeEventQueryStatus(hEvent));
+    }
+    if (parent_test == PARENT_TEST_HOST_LAUNCHES_KERNEL) {
+      // ensure the timestamps match
+      std::memcpy(&test_data, region.data(), sizeof(shared_data_t));
+      EXPECT_EQ(test_data.start_time, startTime);
+      EXPECT_EQ(test_data.end_time, endTime);
+    }
   }
 
   // cleanup
-  bipc::shared_memory_object::remove("ipc_event_test");
+  lzt::shared_memory::remove("ipc_event_test");
   lzt::destroy_event(hEvent);
   lzt::destroy_event_pool(ep);
   lzt::destroy_context(context);
@@ -305,15 +302,10 @@ static void run_ipc_event_test_opaque(parent_test_t parent_test,
                                       child_test_t child_test,
                                       bool multi_device) {
 #ifdef __linux__
-  bipc::named_semaphore::remove("ipc_event_test_semaphore");
-  bipc::named_semaphore semaphore(bipc::create_only, "ipc_event_test_semaphore",
-                                  0);
+  lzt::named_semaphore::remove("ipc_event_test_semaphore");
+  auto semaphore = lzt::named_semaphore::create("ipc_event_test_semaphore", 0);
 
-  bipc::shared_memory_object::remove("ipc_event_test");
-
-  // launch child
-  boost::asio::io_context io_ctx;
-  bp::process c(io_ctx, "./ipc/test_ipc_event_helper", {});
+  lzt::shared_memory::remove("ipc_event_test");
 
   ze_result_t result = zeInit(0);
   if (result) {
@@ -359,11 +351,11 @@ static void run_ipc_event_test_opaque(parent_test_t parent_test,
   // Pass IPC handle via shared memory (opaque mode)
   shared_data_t test_data = {parent_test, child_test,   multi_device, Mode, 0,
                              0,           TEST_NONSOCK, hIpcEventPool};
-  bipc::shared_memory_object shm(bipc::create_only, "ipc_event_test",
-                                 bipc::read_write);
-  shm.truncate(sizeof(shared_data_t));
-  bipc::mapped_region region(shm, bipc::read_write);
-  std::memcpy(region.get_address(), &test_data, sizeof(shared_data_t));
+  auto region =
+      lzt::shared_memory::create("ipc_event_test", sizeof(shared_data_t));
+  std::memcpy(region.data(), &test_data, sizeof(shared_data_t));
+
+  lzt::process c(ipc_event_helper(), {});
 
   // No socket communication - handle is in shared memory
   uint64_t startTime = 0;
@@ -385,20 +377,20 @@ static void run_ipc_event_test_opaque(parent_test_t parent_test,
     FAIL() << "Fatal test error";
   }
 
-  c.wait(); // wait for the process to exit
-  ASSERT_EQ(c.exit_code(), 0);
-  if (parent_test == PARENT_TEST_QUERY_EVENT_STATUS) {
-    EXPECT_ZE_RESULT_SUCCESS(zeEventQueryStatus(hEvent));
-  }
-  if (parent_test == PARENT_TEST_HOST_LAUNCHES_KERNEL) {
-    // ensure the timestamps match
-    std::memcpy(&test_data, region.get_address(), sizeof(shared_data_t));
-    EXPECT_EQ(test_data.start_time, startTime);
-    EXPECT_EQ(test_data.end_time, endTime);
+  if (lzt::expect_child_exit(c)) {
+    if (parent_test == PARENT_TEST_QUERY_EVENT_STATUS) {
+      EXPECT_ZE_RESULT_SUCCESS(zeEventQueryStatus(hEvent));
+    }
+    if (parent_test == PARENT_TEST_HOST_LAUNCHES_KERNEL) {
+      // ensure the timestamps match
+      std::memcpy(&test_data, region.data(), sizeof(shared_data_t));
+      EXPECT_EQ(test_data.start_time, startTime);
+      EXPECT_EQ(test_data.end_time, endTime);
+    }
   }
 
   // cleanup
-  bipc::shared_memory_object::remove("ipc_event_test");
+  lzt::shared_memory::remove("ipc_event_test");
   lzt::destroy_event(hEvent);
   lzt::destroy_event_pool(ep);
   lzt::destroy_context(context);

@@ -9,20 +9,35 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
 #include <process.h>
 #else
+#include <dirent.h>
 #include <unistd.h>
 #endif
 
 namespace helper = level_zero_tests::process_helper;
 using helper::exit_code;
 namespace mode = helper::mode;
+
+namespace {
+
+bool write_stdout(const char *data, std::size_t size) {
+#ifdef _WIN32
+  return _write(1, data, static_cast<unsigned>(size)) > 0;
+#else
+  return ::write(STDOUT_FILENO, data, size) > 0;
+#endif
+}
+
+} // namespace
 
 int main(int argc, char **argv) {
 #ifdef _WIN32
@@ -48,6 +63,22 @@ int main(int argc, char **argv) {
     }
     return helper::to_int(exit_code::success);
   }
+  if (selected_mode == mode::flood) {
+    const std::string chunk(helper::flood_chunk_size, 'f');
+    const auto end = std::chrono::steady_clock::now() + helper::hang_duration;
+    std::vector<std::thread> writers;
+    for (std::size_t i = 0; i < helper::flood_writer_count; ++i) {
+      writers.emplace_back([&chunk, end] {
+        while (std::chrono::steady_clock::now() < end &&
+               write_stdout(chunk.data(), chunk.size())) {
+        }
+      });
+    }
+    for (auto &writer : writers) {
+      writer.join();
+    }
+    return helper::to_int(exit_code::hang_elapsed);
+  }
   if (selected_mode == mode::large) {
     for (std::size_t i = 0; i < helper::large_line_count; ++i) {
       std::cout << std::string(helper::large_line_length, 'x') << '\n';
@@ -68,6 +99,10 @@ int main(int argc, char **argv) {
   if (selected_mode == mode::empty) {
     return helper::to_int(exit_code::success);
   }
+  if (selected_mode == mode::read_stdin) {
+    std::cin.ignore(std::numeric_limits<std::streamsize>::max());
+    return helper::to_int(exit_code::success);
+  }
   if (selected_mode == mode::environment) {
     const char *value = std::getenv(helper::environment_variable);
     if (!value) {
@@ -76,6 +111,24 @@ int main(int argc, char **argv) {
     std::cout << value << '\n';
     return helper::to_int(exit_code::success);
   }
+#ifndef _WIN32
+  if (selected_mode == mode::open_fds) {
+    DIR *dir = ::opendir("/proc/self/fd");
+    if (!dir) {
+      return helper::to_int(exit_code::initialization_failed);
+    }
+    const std::string dir_fd = std::to_string(::dirfd(dir));
+    while (const dirent *entry = ::readdir(dir)) {
+      const std::string name = entry->d_name;
+      if (name != "." && name != ".." && name != "0" && name != "1" &&
+          name != "2" && name != dir_fd) {
+        std::cout << name << '\n';
+      }
+    }
+    ::closedir(dir);
+    return helper::to_int(exit_code::success);
+  }
+#endif
   if (selected_mode == mode::partial) {
     std::cout << helper::partial_line << std::flush;
     if (write_stderr) {

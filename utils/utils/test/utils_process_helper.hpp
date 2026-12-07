@@ -23,9 +23,12 @@ inline constexpr const char *result = "result";
 inline constexpr const char *closed = "closed";
 inline constexpr const char *silent = "silent";
 inline constexpr const char *continuous = "continuous";
+inline constexpr const char *flood = "flood";
 inline constexpr const char *stdout_closed = "stdout_closed";
 inline constexpr const char *stderr_closed = "stderr_closed";
 inline constexpr const char *pid = "pid";
+inline constexpr const char *open_fds = "open_fds";
+inline constexpr const char *read_stdin = "read_stdin";
 } // namespace mode
 
 enum class exit_code : int {
@@ -66,6 +69,9 @@ inline constexpr auto slow_initialization_delay = std::chrono::seconds(6);
 // enough to keep "continuous" writing.
 inline constexpr auto hang_duration = std::chrono::seconds(30);
 inline constexpr auto hang_step = std::chrono::milliseconds(10);
+
+inline constexpr std::size_t flood_chunk_size = 1 << 20;
+inline constexpr std::size_t flood_writer_count = 4;
 
 } // namespace process_helper
 } // namespace level_zero_tests

@@ -7,18 +7,14 @@
  */
 
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 #include "test_ipc_event.hpp"
 #include "net/test_ipc_comm.hpp"
-#include <boost/interprocess/sync/named_semaphore.hpp>
-
-#include <boost/interprocess/shared_memory_object.hpp>
-#include <boost/interprocess/mapped_region.hpp>
+#include "utils/utils_interprocess.hpp"
 
 #include <level_zero/ze_api.h>
-
-namespace bipc = boost::interprocess;
 
 #ifdef __linux__
 static const ze_event_desc_t defaultEventDesc = {
@@ -235,34 +231,19 @@ static void child_device_query_timestamp(
   EXPECT_ZE_RESULT_SUCCESS(zeEventDestroy(hEvent));
 }
 
-int main() {
+static void run_helper() {
   ze_result_t result = zeInit(0);
   if (result != ZE_RESULT_SUCCESS) {
-    LOG_DEBUG << "Child exit due to zeInit failure";
-    exit(1);
+    throw std::runtime_error("Child zeInit failed: " +
+                             level_zero_tests::to_string(result));
   }
 
   LOG_INFO << "IPC Child zeInit";
 
   shared_data_t shared_data;
-  int count = 0;
-  int retries = 1000;
-  bipc::shared_memory_object shm;
-  while (true) {
-    try {
-      shm = bipc::shared_memory_object(bipc::open_only, "ipc_event_test",
-                                       bipc::read_write);
-      break;
-    } catch (const bipc::interprocess_exception &ex) {
-      sched_yield();
-      sleep(1);
-      if (++count == retries)
-        throw ex;
-    }
-  }
-  shm.truncate(sizeof(shared_data_t));
-  bipc::mapped_region region(shm, bipc::read_write);
-  std::memcpy(&shared_data, region.get_address(), sizeof(shared_data_t));
+  auto region =
+      lzt::shared_memory::open("ipc_event_test", sizeof(shared_data_t));
+  std::memcpy(&shared_data, region.data(), sizeof(shared_data_t));
 
   ze_ipc_event_pool_handle_t hIpcEventPool{};
 
@@ -298,9 +279,8 @@ int main() {
   EXPECT_EQ(context, context_initial);
 
   if (!hEventPool) {
-    LOG_DEBUG << "Child exit due to null event pool";
     lzt::destroy_context(context);
-    exit(1);
+    throw std::runtime_error("Opened IPC event pool is null");
   }
   bool device_events = false;
   if (shared_data.parent_type == PARENT_TEST_DEVICE_SIGNALS &&
@@ -310,8 +290,7 @@ int main() {
 
   if (shared_data.parent_type == PARENT_TEST_HOST_LAUNCHES_KERNEL) {
     // Wait until the child is ready to query the time stamp
-    bipc::named_semaphore semaphore(bipc::open_only,
-                                    "ipc_event_test_semaphore");
+    auto semaphore = lzt::named_semaphore::open("ipc_event_test_semaphore");
     semaphore.wait();
   }
 
@@ -350,7 +329,7 @@ int main() {
     break;
   case CHILD_TEST_HOST_TIMESTAMP_READS:
     child_host_query_timestamp(hEventPool, shared_data, false);
-    std::memcpy(region.get_address(), &shared_data, sizeof(shared_data_t));
+    std::memcpy(region.data(), &shared_data, sizeof(shared_data_t));
     break;
   case CHILD_TEST_DEVICE_TIMESTAMP_READS:
     if (shared_data.mode == lzt::command_list_mode_t::immediate) {
@@ -360,19 +339,18 @@ int main() {
       child_device_query_timestamp<lzt::command_list_mode_t::regular>(
           hEventPool, device_events, context, shared_data);
     }
-    std::memcpy(region.get_address(), &shared_data, sizeof(shared_data_t));
+    std::memcpy(region.data(), &shared_data, sizeof(shared_data_t));
     break;
   case CHILD_TEST_HOST_MAPPED_TIMESTAMP_READS:
     child_host_query_timestamp(hEventPool, shared_data, true);
-    std::memcpy(region.get_address(), &shared_data, sizeof(shared_data_t));
+    std::memcpy(region.data(), &shared_data, sizeof(shared_data_t));
     break;
   case CHILD_TEST_QUERY_EVENT_STATUS:
     child_query_event_status(hEventPool);
     break;
   default:
-    LOG_DEBUG << "Unrecognized test case";
     lzt::destroy_context(context);
-    exit(1);
+    throw std::runtime_error("Unrecognized test case");
   }
   try {
     lzt::close_ipc_event_handle(hEventPool);
@@ -380,12 +358,9 @@ int main() {
     LOG_ERROR << "Error closing IPC event handle: " << ex.what();
   }
   lzt::destroy_context(context);
-  if (testing::Test::HasFailure()) {
-    LOG_DEBUG << "IPC Child Failed GTEST Check";
-    exit(1);
-  }
-  exit(0);
 }
+
+int main() { return lzt::run_child(run_helper); }
 #else // Windows
 int main() { exit(0); }
 #endif

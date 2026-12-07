@@ -4,172 +4,188 @@
  */
 
 #include "utils/utils_process.hpp"
+#include "utils_process_platform.hpp"
 
-#include <boost/asio/bind_cancellation_slot.hpp>
-#include <boost/asio/cancellation_signal.hpp>
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/read.hpp>
-#include <boost/asio/readable_pipe.hpp>
-#include <boost/asio/steady_timer.hpp>
-#include <boost/asio/writable_pipe.hpp>
-#include <boost/process.hpp>
-
-#ifdef _WIN32
-#include <boost/winapi/get_last_error.hpp>
-#include <boost/winapi/process.hpp>
-#else
-#include <cerrno>
-#include <signal.h>
-#endif
+#include <stdexcept>
+#include <utility>
 
 namespace level_zero_tests {
 
-void request_process_termination(boost::process::v2::process &process,
-                                 boost::system::error_code &ec) {
+namespace detail {
+
+std::chrono::milliseconds
+remaining_until(std::chrono::steady_clock::time_point deadline) {
+  const auto remaining = deadline - std::chrono::steady_clock::now();
+  if (remaining <= std::chrono::steady_clock::duration::zero()) {
+    return std::chrono::milliseconds::zero();
+  }
+  return std::chrono::ceil<std::chrono::milliseconds>(remaining);
+}
+
+void validate(const process_options &options) {
+  if (options.stdout_pipe != nullptr &&
+      options.stdout_pipe == options.stderr_pipe) {
+    throw std::invalid_argument("A pipe can be attached to only one stream");
+  }
+}
+
+} // namespace detail
+
+namespace {
+
+std::chrono::steady_clock::time_point
+deadline_after(std::chrono::steady_clock::duration timeout) {
+  using clock = std::chrono::steady_clock;
+  const auto now = clock::now();
+  if (timeout <= clock::duration::zero()) {
+    return now;
+  }
+  if (timeout >= clock::time_point::max() - now) {
+    return clock::time_point::max();
+  }
+  return now + timeout;
+}
+
+} // namespace
+
+namespace detail {
+
+pipe_end::pipe_end(pipe_end &&other) noexcept
+    : handle_(std::exchange(other.handle_, invalid_native_handle)) {}
+
+pipe_end &pipe_end::operator=(pipe_end &&other) noexcept {
+  if (this != &other) {
+    close();
+    handle_ = std::exchange(other.handle_, invalid_native_handle);
+  }
+  return *this;
+}
+
+pipe_end::~pipe_end() { close(); }
+
+void pipe_end::close() {
+  if (handle_ != invalid_native_handle) {
+    close_native(std::exchange(handle_, invalid_native_handle));
+  }
+}
+
+} // namespace detail
+
+std::string readable_pipe::read_all(source_location where) {
+  constexpr auto api = "lzt::readable_pipe::read_all";
+  if (native_handle() == invalid_native_handle) {
+    raise_error(api, std::make_error_code(std::errc::bad_file_descriptor),
+                "Reading from unconnected pipe", where);
+  }
+  return detail::located(api, where, [&] {
+    std::string data;
+    std::vector<detail::output_stream> streams{{this, &data}};
+    if (!detail::drain_until(streams,
+                             std::chrono::steady_clock::time_point::max())) {
+      raise_error(api, std::make_error_code(std::errc::timed_out),
+                  "Reading from pipe", where);
+    }
+    return data;
+  });
+}
+
+bool process::running(source_location where) {
+  std::error_code ec;
+  const bool result = running(ec);
+  if (ec) {
+    raise_error("lzt::process::running", ec,
+                "Checking helper status: " + ec.message(), where);
+  }
+  return result;
+}
+
+int process::wait(source_location where) {
+  std::error_code ec;
+  wait(ec);
+  if (!ec && !exit_code_) {
+    ec = std::make_error_code(std::errc::no_child_process);
+  }
+  if (ec) {
+    raise_error("lzt::process::wait", ec,
+                "Waiting for helper exit: " + ec.message(), where);
+  }
+  return *exit_code_;
+}
+
+void kill_process(process &process, std::error_code &ec) {
   ec.clear();
   if (!process.is_open() || !process.running(ec) || ec) {
     return;
   }
-
-#ifdef _WIN32
-  if (!boost::winapi::TerminateProcess(process.native_handle(), 1)) {
-    ec.assign(static_cast<int>(boost::winapi::GetLastError()),
-              boost::system::system_category());
-  }
-#else
-  if (::kill(process.id(), SIGKILL) == -1) {
-    ec.assign(errno, boost::system::system_category());
-  }
-#endif
+  detail::kill(process, ec);
   if (ec) {
-    boost::system::error_code status_error;
+    std::error_code status_error;
     if (!process.running(status_error) && !status_error) {
       ec.clear();
     }
   }
 }
 
-void request_process_termination(boost::process::v2::process &process) {
-  boost::system::error_code ec;
-  request_process_termination(process, ec);
+void kill_process(process &process, source_location where) {
+  std::error_code ec;
+  kill_process(process, ec);
   if (ec) {
-    throw boost::system::system_error(ec, "Requesting helper termination");
+    raise_error("lzt::kill_process", ec, "Killing helper: " + ec.message(),
+                where);
   }
 }
 
-void terminate_process(boost::process::v2::process &process,
-                       boost::system::error_code &ec) {
-  request_process_termination(process, ec);
+void terminate_process(process &process, std::error_code &ec) {
+  kill_process(process, ec);
   if (!ec && process.is_open()) {
     process.wait(ec);
   }
 }
 
-void terminate_process(boost::process::v2::process &process) {
-  boost::system::error_code ec;
+void terminate_process(process &process, source_location where) {
+  std::error_code ec;
   terminate_process(process, ec);
   if (ec) {
-    throw boost::system::system_error(ec, "Terminating helper");
+    raise_error("lzt::terminate_process", ec,
+                "Terminating helper: " + ec.message(), where);
   }
 }
 
 process_output
 run_process_with_timeout(const std::filesystem::path &executable,
                          const std::vector<std::string> &arguments,
-                         const std::vector<std::string> &environment,
-                         std::chrono::steady_clock::duration timeout,
-                         process_stderr stderr_mode) {
-  namespace bp = boost::process::v2;
-  namespace asio = boost::asio;
+                         const run_options &config, source_location where) {
+  const auto deadline = deadline_after(config.timeout);
+  const bool capture_stderr = config.stderr_mode == process_stderr::capture;
 
-  asio::io_context io;
-  asio::steady_timer deadline(io);
-  deadline.expires_after(timeout);
-  asio::writable_pipe stdin_pipe(io);
-  asio::readable_pipe stdout_pipe(io), stderr_pipe(io);
-  const bool capture_stderr = stderr_mode == process_stderr::capture;
-  bp::process child(io);
+  writable_pipe stdin_pipe;
+  readable_pipe stdout_pipe, stderr_pipe;
+  process_options options;
+  options.environment = config.environment;
+  options.stdin_pipe = &stdin_pipe;
+  options.stdout_pipe = &stdout_pipe;
   if (capture_stderr) {
-    child =
-        bp::process(io, executable.native(), arguments,
-                    bp::process_environment{environment},
-                    bp::process_stdio{stdin_pipe, stdout_pipe, stderr_pipe});
-  } else {
-    child = bp::process(io, executable.native(), arguments,
-                        bp::process_environment{environment},
-                        bp::process_stdio{stdin_pipe, stdout_pipe});
+    options.stderr_pipe = &stderr_pipe;
   }
-  asio::cancellation_signal cancel_wait;
+  process child(executable, arguments, options, where);
+  stdin_pipe.close();
+
   process_output result;
-  unsigned int reads_done = 0;
-  const unsigned int reads_expected = capture_stderr ? 2 : 1;
-  bool wait_done = false;
-  boost::system::error_code read_error, wait_error;
-
-  const auto cancel_operations = [&] {
-    boost::system::error_code ignored;
-    stdout_pipe.close(ignored);
-    stderr_pipe.close(ignored);
-    cancel_wait.emit(asio::cancellation_type::all);
-  };
-
-  const auto on_read = [&](boost::system::error_code ec, std::size_t) {
-    ++reads_done;
-#ifdef _WIN32
-    // Asio's Windows pipe reads report ERROR_BROKEN_PIPE when the writer
-    // closes its end. This is EOF for stdout/stderr, not a read failure.
-    if (ec == asio::error::broken_pipe) {
-      ec = asio::error::eof;
-    }
-#endif
-    if (!result.timed_out && ec && ec != asio::error::eof && !read_error &&
-        !wait_error) {
-      read_error = ec;
-      cancel_operations();
-    }
-    if (read_error || (reads_done == reads_expected && wait_done)) {
-      deadline.cancel();
-    }
-  };
-  asio::async_read(stdout_pipe, asio::dynamic_buffer(result.output), on_read);
+  result.id = child.id();
+  std::vector<detail::output_stream> streams{{&stdout_pipe, &result.output}};
   if (capture_stderr) {
-    asio::async_read(stderr_pipe, asio::dynamic_buffer(result.stderr_output),
-                     on_read);
+    streams.push_back({&stderr_pipe, &result.stderr_output});
   }
-  child.async_wait(asio::bind_cancellation_slot(
-      cancel_wait.slot(), [&](boost::system::error_code ec, int exit_code) {
-        wait_done = !ec;
-        result.exit_code = exit_code;
-        if (!result.timed_out) {
-          wait_error = ec;
-        }
-        if (ec) {
-          boost::system::error_code ignored;
-          stdout_pipe.close(ignored);
-          stderr_pipe.close(ignored);
-        }
-        if (ec || reads_done == reads_expected) {
-          deadline.cancel();
-        }
-      }));
-  deadline.async_wait([&](boost::system::error_code ec) {
-    if (!ec) {
-      result.timed_out = true;
-      cancel_operations();
-    }
-  });
-  io.run();
 
-  if (!wait_done) {
-    terminate_process(child);
-    result.exit_code = child.exit_code();
+  result.timed_out =
+      detail::located("lzt::run_process_with_timeout", where, [&] {
+        return !detail::drain_until(streams, deadline) ||
+               !detail::wait_until(child, deadline);
+      });
+  if (result.timed_out) {
+    terminate_process(child, where);
   }
-  if (read_error) {
-    throw boost::system::system_error(read_error, "Reading helper output");
-  }
-  if (wait_error) {
-    throw boost::system::system_error(wait_error, "Waiting for helper exit");
-  }
+  result.exit_code = child.exit_code().value();
   return result;
 }
 

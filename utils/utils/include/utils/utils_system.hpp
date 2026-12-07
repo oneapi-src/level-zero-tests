@@ -53,4 +53,6 @@ std::filesystem::path
 find_helper_executable(const std::filesystem::path &name,
                        const std::vector<std::filesystem::path> &directories);
 
+std::filesystem::path current_executable_path();
+
 } // namespace level_zero_tests

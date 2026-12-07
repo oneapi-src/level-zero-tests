@@ -9,13 +9,16 @@
 #include "utils/utils_system.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <memory>
 #include <stdexcept>
-
-#include <boost/process.hpp>
+#include <string_view>
+#include <system_error>
+#include <utility>
 
 #if defined(_WIN64) || defined(_WIN32)
 #ifndef NOMINMAX
@@ -25,6 +28,7 @@
 #include <Sysinfoapi.h>
 #else
 #include <unistd.h>
+extern char **environ;
 #endif
 
 namespace level_zero_tests {
@@ -113,27 +117,75 @@ void clearenv(const std::string &name) {
   }
 }
 
+namespace {
+
+std::string_view environment_key(std::string_view entry) {
+  return entry.substr(0, entry.find('=', 1));
+}
+
+bool same_environment_key(std::string_view lhs, std::string_view rhs) {
+#if defined(_WIN64) || defined(_WIN32)
+  return lhs.size() == rhs.size() &&
+         std::equal(lhs.begin(), lhs.end(), rhs.begin(), [](char a, char b) {
+           return std::toupper(static_cast<unsigned char>(a)) ==
+                  std::toupper(static_cast<unsigned char>(b));
+         });
+#else
+  return lhs == rhs;
+#endif
+}
+
+std::vector<std::string> current_environment() {
+  std::vector<std::string> environment;
+#if defined(_WIN64) || defined(_WIN32)
+  const std::unique_ptr<wchar_t, decltype(&FreeEnvironmentStringsW)> block(
+      GetEnvironmentStringsW(), &FreeEnvironmentStringsW);
+  if (!block) {
+    return environment;
+  }
+  for (const wchar_t *entry = block.get(); *entry;
+       entry += std::wcslen(entry) + 1) {
+    const int length = static_cast<int>(std::wcslen(entry));
+    const int size = WideCharToMultiByte(CP_UTF8, 0, entry, length, nullptr, 0,
+                                         nullptr, nullptr);
+    std::string narrow(static_cast<size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, entry, length, narrow.data(), size, nullptr,
+                        nullptr);
+    environment.push_back(std::move(narrow));
+  }
+#else
+  for (char **entry = environ; *entry; ++entry) {
+    environment.emplace_back(*entry);
+  }
+#endif
+  return environment;
+}
+
+bool is_executable(const std::filesystem::path &candidate) {
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(candidate, ec)) {
+    return false;
+  }
+#if defined(_WIN64) || defined(_WIN32)
+  return true;
+#else
+  return access(candidate.c_str(), X_OK) == 0;
+#endif
+}
+
+} // namespace
+
 std::vector<std::string>
 child_environment(const std::map<std::string, std::string> &overrides) {
-  namespace bp = boost::process::v2;
-
-  // environment::key comparison follows the platform's rules, so the overrides
-  // also match case-insensitively on Windows.
-  std::vector<bp::environment::key> overridden_keys;
-  overridden_keys.reserve(overrides.size());
-  for (const auto &override_entry : overrides) {
-    overridden_keys.emplace_back(override_entry.first);
-  }
-
   std::vector<std::string> environment;
-  for (auto entry : bp::environment::current()) {
-    const auto overridden =
-        std::any_of(overridden_keys.begin(), overridden_keys.end(),
-                    [&entry](const bp::environment::key &key) {
-                      return entry.key().compare(key.native_view()) == 0;
-                    });
+  for (auto &entry : current_environment()) {
+    const auto key = environment_key(entry);
+    const auto overridden = std::any_of(
+        overrides.begin(), overrides.end(), [&key](const auto &override_entry) {
+          return same_environment_key(key, override_entry.first);
+        });
     if (!overridden) {
-      environment.push_back(entry.string());
+      environment.push_back(std::move(entry));
     }
   }
   for (const auto &override_entry : overrides) {
@@ -146,15 +198,38 @@ std::filesystem::path
 find_helper_executable(const std::filesystem::path &name,
                        const std::vector<std::filesystem::path> &directories) {
   for (const auto &directory : directories) {
-    const auto environment = child_environment({{"PATH", directory.string()}});
-    const auto executable = boost::process::v2::environment::find_executable(
-        name.native(), environment);
-    if (!executable.empty()) {
-      return std::filesystem::path(executable.native());
+    auto candidate = directory / name;
+#if defined(_WIN64) || defined(_WIN32)
+    if (!candidate.has_extension()) {
+      candidate += ".exe";
+    }
+#endif
+    if (is_executable(candidate)) {
+      return candidate;
     }
   }
   throw std::runtime_error("Could not find helper executable: " +
                            name.string());
+}
+
+std::filesystem::path current_executable_path() {
+#if defined(_WIN64) || defined(_WIN32)
+  std::wstring buffer(MAX_PATH, L'\0');
+  while (true) {
+    const DWORD length = GetModuleFileNameW(nullptr, buffer.data(),
+                                            static_cast<DWORD>(buffer.size()));
+    if (length == 0) {
+      throw std::runtime_error("Could not determine executable path");
+    }
+    if (length < buffer.size()) {
+      buffer.resize(length);
+      return buffer;
+    }
+    buffer.resize(buffer.size() * 2);
+  }
+#else
+  return std::filesystem::read_symlink("/proc/self/exe");
+#endif
 }
 
 } // namespace level_zero_tests

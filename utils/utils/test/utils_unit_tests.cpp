@@ -11,9 +11,6 @@
 #include <random>
 #include <stdexcept>
 
-#include <boost/process.hpp>
-#include <boost/process/v2/ext/exe.hpp>
-
 #include "utils/utils.hpp"
 #include "utils/utils_command_bundle.hpp"
 #include "gtest/gtest.h"
@@ -554,8 +551,6 @@ LZT_TEST(CommandBundleTImmediateAppendRegularWithParams,
 
 namespace {
 
-namespace bp = boost::process::v2;
-
 constexpr const char *test_var = "LZT_UNIT_TEST_VAR";
 constexpr const char *keep_var = "LZT_UNIT_TEST_KEEP";
 
@@ -690,7 +685,7 @@ protected:
     directory = fs::temp_directory_path() / unique_directory_name();
     fs::create_directories(directory / "first");
     fs::create_directories(directory / "second");
-    const fs::path self(bp::ext::exe(bp::current_pid()).native());
+    const fs::path self = level_zero_tests::current_executable_path();
     filename = "lookup_helper" + self.extension().string();
     fs::copy_file(self, directory / "second" / filename);
   }
