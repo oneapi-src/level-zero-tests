@@ -355,6 +355,7 @@ void ZeBandwidth::kernel_fill_pattern(uint32_t device_id, void *buffer,
     for (size_t offset = 0; offset < bytes; offset++) {
       buffer_bytes[offset] = static_cast<unsigned char>(offset);
     }
+    flush_host_buffer(buffer, bytes);
     return;
   }
 
@@ -389,6 +390,7 @@ void ZeBandwidth::kernel_fill_split_patterns(uint32_t device_id,
     host_bytes[offset] = static_cast<unsigned char>(offset);
     staging_bytes[offset] = static_cast<unsigned char>(~offset);
   }
+  flush_host_buffer(host_buffer, bytes);
 
   run_verify_copy(device_id, device_buffer, staging, bytes);
 

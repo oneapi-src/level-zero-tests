@@ -15,6 +15,7 @@
 #include <assert.h>
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -23,6 +24,10 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+
+#if defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#endif
 
 //---------------------------------------------------------------------
 // Where the device sits on the host, read from sysfs through its PCI
@@ -379,6 +384,25 @@ void ZeBandwidth::allocate_host_buffer(uint32_t device_id, size_t size,
                                        void **ptr) {
   allocate_host_buffer_memory(device_id, size, ptr);
   std::memset(*ptr, host_buffer_fill_byte, size);
+  flush_host_buffer(*ptr, size);
+}
+
+// Some hosts serve device reads of lines still held in the CPU caches far
+// below the link rate, so every CPU write of a timed host buffer is followed
+// by a flush and the copies read it from memory.
+void ZeBandwidth::flush_host_buffer(const void *ptr, size_t size) {
+#if defined(__x86_64__) || defined(_M_X64)
+  constexpr uintptr_t cache_line = 64;
+  const uintptr_t begin = reinterpret_cast<uintptr_t>(ptr) & ~(cache_line - 1);
+  const uintptr_t end = reinterpret_cast<uintptr_t>(ptr) + size;
+  for (uintptr_t line = begin; line < end; line += cache_line) {
+    _mm_clflush(reinterpret_cast<const void *>(line));
+  }
+  _mm_mfence();
+#else
+  (void)ptr;
+  (void)size;
+#endif
 }
 
 void ZeBandwidth::allocate_host_buffer_memory(uint32_t device_id, size_t size,
@@ -867,6 +891,7 @@ void ZeBandwidth::copy_fill_pattern(size_t size,
     }
     if (source_is_host) {
       std::memcpy(source_buffer[device_id], pattern, size);
+      flush_host_buffer(source_buffer[device_id], size);
     } else {
       run_verify_copy(device_id, source_buffer[device_id], pattern, size);
     }

@@ -139,11 +139,13 @@ Notes on the table:
 * Where a test names a compute engine, a copy only engine is rejected rather
   than substituted.
 * Every timed host buffer is written by the CPU right after allocation, before
-  any copy, so a Host->Device copy never reads memory nothing wrote.
+  any copy, so a Host->Device copy never reads memory nothing wrote. The buffer
+  is then flushed from the CPU caches (x86 hosts), so the copies read it from
+  memory on every host.
 * `-v` writes a known pattern into the source before the timed copies and
   checks the destination after them, so `-i`, `-w` and `--samples` apply as in
-  an unverified run. A host source gets the pattern from the CPU, so the timed
-  copies read a CPU-written source, as in an unverified run.
+  an unverified run. A host source gets the pattern from the CPU and is flushed
+  from the CPU caches, as in an unverified run.
 * `-v` is accepted but not acted on by `bidir`, `bidir_h2d` and `bidir_d2h`;
   the run prints a note saying so.
 * `--useEvents` reports an extra column only where a second timed operation
