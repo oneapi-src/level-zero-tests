@@ -157,6 +157,81 @@ static bool find_engine(const std::string &name,
   return false;
 }
 
+static bool default_engine_pair_of(const std::vector<EngineId> &engines,
+                                   EngineId &h2d, EngineId &d2h) {
+  const EngineId *bcs0 = nullptr;
+  const EngineId *bcs1 = nullptr;
+  const EngineId *ccs0 = nullptr;
+  for (const auto &engine : engines) {
+    if (engine.name == "BCS0") {
+      bcs0 = &engine;
+    } else if (engine.name == "BCS1") {
+      bcs1 = &engine;
+    } else if (engine.name == "CCS0") {
+      ccs0 = &engine;
+    }
+  }
+  const EngineId *second = (bcs1 != nullptr) ? bcs1 : ccs0;
+  if (bcs0 == nullptr || second == nullptr) {
+    return false;
+  }
+  h2d = *bcs0;
+  d2h = *second;
+  return true;
+}
+
+static bool same_slot(const EngineId &a, const EngineId &b) {
+  return a.ordinal == b.ordinal && a.index == b.index;
+}
+
+static bool
+on_every_device(const EngineId &engine,
+                const std::vector<std::vector<EngineId>> &other_devices) {
+  for (const auto &engines : other_devices) {
+    bool found = false;
+    for (const auto &other : engines) {
+      if (other.name == engine.name && same_slot(other, engine)) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      return false;
+    }
+  }
+  return true;
+}
+
+//---------------------------------------------------------------------
+// The engine for the unnamed direction of a two engine test: its engine of
+// the default pair, then the other engine of the pair, then any other engine,
+// skipping the named one and any engine that is not on every selected device.
+//---------------------------------------------------------------------
+static bool
+pick_other_engine(const std::vector<EngineId> &engines,
+                  const std::vector<std::vector<EngineId>> &other_devices,
+                  const EngineId &named, bool for_h2d, uint32_t &ordinal,
+                  uint32_t &index) {
+  std::vector<EngineId> candidates;
+  EngineId h2d, d2h;
+  if (default_engine_pair_of(engines, h2d, d2h)) {
+    candidates.push_back(for_h2d ? h2d : d2h);
+    candidates.push_back(for_h2d ? d2h : h2d);
+  }
+  candidates.insert(candidates.end(), engines.begin(), engines.end());
+
+  for (const auto &candidate : candidates) {
+    if (same_slot(candidate, named) ||
+        !on_every_device(candidate, other_devices)) {
+      continue;
+    }
+    ordinal = candidate.ordinal;
+    index = candidate.index;
+    return true;
+  }
+  return false;
+}
+
 static std::string engine_label(const std::vector<EngineId> &engines,
                                 uint32_t ordinal, uint32_t index) {
   for (const auto &engine : engines) {
@@ -1631,7 +1706,9 @@ void ZeBandwidth::test_bidir_measured(bool measure_h2d) {
 // clamped: silently falling back to the first engine would report a single
 // engine used twice as if it were two engines running in parallel.
 //---------------------------------------------------------------------
-bool ZeBandwidth::resolve_engine_names(const std::vector<EngineId> &engines) {
+bool ZeBandwidth::resolve_engine_names(
+    const std::vector<EngineId> &engines,
+    const std::vector<std::vector<EngineId>> &other_devices) {
   bool resolved = true;
 
   if (!h2d_engine_name.empty() &&
@@ -1648,18 +1725,33 @@ bool ZeBandwidth::resolve_engine_names(const std::vector<EngineId> &engines) {
     resolved = false;
   }
 
+  if (!resolved || (!h2d_engine_name.empty() && !d2h_engine_name.empty())) {
+    return resolved;
+  }
+
   // A test that drives one engine takes it from whichever name was given, so
   // that naming only the direction it measures is enough. A test that drives
-  // two must not, or naming one direction would move the other onto the same
-  // engine and serialise a run that reports itself as bidirectional.
+  // two moves the unnamed direction to a different engine, so that naming one
+  // direction does not serialise the run. Naming both runs them as named.
+  const bool h2d_named = !h2d_engine_name.empty();
   if (!uses_two_engines()) {
-    if (h2d_engine_name.empty() && !d2h_engine_name.empty()) {
-      command_queue_group_ordinal = command_queue_group_ordinal1;
-      command_queue_index = command_queue_index1;
-    } else if (d2h_engine_name.empty() && !h2d_engine_name.empty()) {
+    if (h2d_named) {
       command_queue_group_ordinal1 = command_queue_group_ordinal;
       command_queue_index1 = command_queue_index;
+    } else {
+      command_queue_group_ordinal = command_queue_group_ordinal1;
+      command_queue_index = command_queue_index1;
     }
+  } else if (h2d_named) {
+    pick_other_engine(
+        engines, other_devices,
+        {h2d_engine_name, command_queue_group_ordinal, command_queue_index},
+        false, command_queue_group_ordinal1, command_queue_index1);
+  } else {
+    pick_other_engine(
+        engines, other_devices,
+        {d2h_engine_name, command_queue_group_ordinal1, command_queue_index1},
+        true, command_queue_group_ordinal, command_queue_index);
   }
 
   return resolved;
@@ -1699,14 +1791,57 @@ void ZeBandwidth::warn_if_directions_share_engine(
                "--d2hEngine=ccs0.\n";
 }
 
+std::vector<ze_command_queue_group_properties_t>
+ZeBandwidth::queue_group_properties(uint32_t device_id) {
+  uint32_t num_queue_groups = 0;
+  benchmark->deviceGetCommandQueueGroupProperties(device_id, &num_queue_groups,
+                                                  nullptr);
+  std::vector<ze_command_queue_group_properties_t> properties(
+      num_queue_groups,
+      {ZE_STRUCTURE_TYPE_COMMAND_QUEUE_GROUP_PROPERTIES, nullptr});
+  benchmark->deviceGetCommandQueueGroupProperties(device_id, &num_queue_groups,
+                                                  properties.data());
+  return properties;
+}
+
+//---------------------------------------------------------------------
+// With the default engines, a test that drives two engines puts
+// Host-to-Device on the first copy engine and Device-to-Host on the second
+// one, or on the compute engine when the device has a single copy engine, so
+// the two directions do not serialise on one engine. Every selected device
+// must expose both engines at the same queues, otherwise the run keeps the
+// first engine of group 0 with the copy offload hint.
+//---------------------------------------------------------------------
+void ZeBandwidth::select_default_engine_pair(
+    const std::vector<EngineId> &engines,
+    const std::vector<std::vector<EngineId>> &other_devices) {
+  if (!uses_two_engines() || enable_engine_names ||
+      enable_fixed_ordinal_index) {
+    return;
+  }
+
+  EngineId h2d, d2h;
+  if (!default_engine_pair_of(engines, h2d, d2h) ||
+      !on_every_device(h2d, other_devices) ||
+      !on_every_device(d2h, other_devices)) {
+    return;
+  }
+
+  command_queue_group_ordinal = h2d.ordinal;
+  command_queue_index = h2d.index;
+  command_queue_group_ordinal1 = d2h.ordinal;
+  command_queue_index1 = d2h.index;
+  default_engine_pair = true;
+}
+
 //---------------------------------------------------------------------
 // With the default engines, copies on compute command lists carry the copy
 // offload hint, so the driver may route them to copy engines. Named engines
-// run as named.
+// and the default pair of a two engine test run as selected.
 //---------------------------------------------------------------------
 bool ZeBandwidth::copy_offload_hint(uint32_t ordinal) const {
   return !any_kernel_test() && !enable_engine_names &&
-         !enable_fixed_ordinal_index &&
+         !enable_fixed_ordinal_index && !default_engine_pair &&
          queue_is_ccs(queueProperties[ordinal].flags);
 }
 
@@ -1837,14 +1972,9 @@ void ZeBandwidth::validate_additional_devices(void) {
   for (size_t i = 1; i < device_ids.size(); i++) {
     const uint32_t device_id = device_ids[i];
 
-    uint32_t num_queue_groups = 0;
-    benchmark->deviceGetCommandQueueGroupProperties(device_id,
-                                                    &num_queue_groups, nullptr);
-    std::vector<ze_command_queue_group_properties_t> properties(
-        num_queue_groups,
-        {ZE_STRUCTURE_TYPE_COMMAND_QUEUE_GROUP_PROPERTIES, nullptr});
-    benchmark->deviceGetCommandQueueGroupProperties(
-        device_id, &num_queue_groups, properties.data());
+    const std::vector<ze_command_queue_group_properties_t> properties =
+        queue_group_properties(device_id);
+    const uint32_t num_queue_groups = static_cast<uint32_t>(properties.size());
 
     auto check_slot = [&](uint32_t ordinal, uint32_t index, bool needs_compute,
                           const char *direction) {
@@ -1928,8 +2058,16 @@ void ZeBandwidth::ze_bandwidth_query_engines() {
     info() << "\n";
   }
 
+  std::vector<std::vector<EngineId>> other_devices;
+  for (size_t i = 1; i < device_ids.size(); i++) {
+    other_devices.push_back(
+        enumerate_engines(queue_group_properties(device_ids[i])));
+  }
+
+  select_default_engine_pair(engines, other_devices);
+
   if (enable_engine_names) {
-    if (!resolve_engine_names(engines)) {
+    if (!resolve_engine_names(engines, other_devices)) {
       print_engine_list(engines);
       exit(-1);
     }

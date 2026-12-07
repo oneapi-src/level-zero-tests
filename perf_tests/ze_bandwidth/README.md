@@ -75,11 +75,19 @@ To use command line option features:
   -se                      select ending transfer size (bytes)
                             [default: 2^28]
   -q                       query for number of engines available
-  -d                       comma separated list of devices (default: 0)
+  -d                       comma separated list of devices; the copy tests
+                            run them at the same time, h2d_kernel, d2h_kernel
+                            and bidir_kernel one after another (default: 0;
+                            the all_to_host and host_to_all tests default to
+                            every device)
   -g, group                select engine group (default: 0)
-  -n, number               select engine index (default: 0)
+  -n, number               select engine index (default: 0); a single
+                            -g / -n value selects the same engine for both
+                            directions
   --h2dEngine name         engine used for the Host-to-Device direction
-  --d2hEngine name         engine used for the Device-to-Host direction
+  --d2hEngine name         engine used for the Device-to-Host direction;
+                            in a test that drives two engines, naming one
+                            direction moves the other to a different engine
   --useEvents              measure with GPU timestamps instead of the host timer
   --immediate              use immediate command lists (default: disabled)
   --hostNuma mode          host buffers from each device's own NUMA node
@@ -105,6 +113,26 @@ below 32 GB.
 ```
 ./ze_bandwidth -t h2d -d 0 -s 4294967296 --hostNuma auto --csv
 ```
+
+# What each test measures
+
+| Test | Reported | Traffic at the same time | Devices by default |
+|---|---|---|---|
+| `h2d`, `d2h` | that direction per device, and the total | the same copy on every other `-d` device | 0 |
+| `bidir` | both directions together per device, and the total | the same pair on every other `-d` device | 0 |
+| `bidir_h2d` | Host-to-Device per device | Device-to-Host on the same device, at twice the size, and the same pair on every other `-d` device | 0 |
+| `bidir_d2h` | Device-to-Host per device | Host-to-Device on the same device, at twice the size, and the same pair on every other `-d` device | 0 |
+| `h2d_kernel`, `d2h_kernel` | that direction per device, copied by a compute kernel | none, the `-d` devices run one after another | 0 |
+| `bidir_kernel` | both directions together, then each one | none, both directions run in the one kernel | 0 |
+| `host_to_all` | Host-to-Device of the measured device, one device at a time | Host-to-Device on every other device | all |
+| `all_to_host` | Device-to-Host of the measured device, one device at a time | Device-to-Host on every other device | all |
+| `host_to_all_bidir` | Host-to-Device of the measured device | Device-to-Host on the measured device, both directions on every other device | all |
+| `all_to_host_bidir` | Device-to-Host of the measured device | Host-to-Device on the measured device, both directions on every other device | all |
+| `host_to_all_kernel`, `all_to_host_kernel` | as `host_to_all`, `all_to_host`, copied by a compute kernel | as `host_to_all`, `all_to_host` | all |
+| `host_to_all_bidir_kernel` | both directions of the measured device together, then each one | both directions on every other device | all |
+
+The interfering copies of the multi device tests also run at twice the size,
+see [Multi device host transfers](#multi-device-host-transfers).
 
 # Which options apply to which test
 
@@ -134,8 +162,11 @@ Notes on the table:
   carries no traffic in that test, so naming it changes nothing.
 * A test that drives one engine accepts either name, so naming only the
   direction it measures is enough. A test that drives two takes each direction
-  from its own name, and an unnamed direction keeps the default engine rather
-  than following the one that was named.
+  from its own name. When only one direction is named, the other moves to a
+  different engine: its engine of the default pair, or the other engine of the
+  pair when that is the named one, so `-t bidir --h2dEngine=ccs0` runs
+  Device-to-Host on `BCS1`, or on `BCS0` on a device with a single copy
+  engine. When both are named they run as named, even on one engine.
 * Where a test names a compute engine, a copy only engine is rejected rather
   than substituted.
 * Every timed host buffer is written by the CPU right after allocation, before
@@ -200,16 +231,24 @@ offload hint, `ZE_COMMAND_LIST_FLAG_COPY_OFFLOAD_HINT` for regular lists and
 `ZE_COMMAND_QUEUE_FLAG_COPY_OFFLOAD_HINT` for `--immediate` lists, both
 in-order. The hint lets the driver route the copies to copy engines; it is
 only a hint, and the driver may run a copy on the compute engine instead.
-The hint is used only with the default engines: both directions on the first
-engine of group 0, the compute engine on current GPUs. ze_bandwidth then prints
-`with copy offload` after the engine name. When an engine is selected with
-`--h2dEngine` / `--d2hEngine` or `-g` / `-n`, both directions run without the
-hint, on the engines as selected, so `--h2dEngine=ccs0` times copies on the
-compute engine. The kernel driven tests never use the hint.
+The hint is used with the default engines, the first engine of group 0 (the
+compute engine on current GPUs), and ze_bandwidth then prints
+`with copy offload` after the engine name. The tests that drive two engines
+(`bidir`, `bidir_h2d`, `bidir_d2h`, `all_to_host_bidir`, `host_to_all_bidir`)
+use it only as a fallback: with one hinted engine the driver can run both
+directions on the same engine, where they serialise. With the default engines
+they run Host-to-Device on `BCS0` and Device-to-Host on `BCS1`, or on `CCS0`
+when the device has a single copy engine, without the hint. Only when the
+device has no copy engine, or the selected devices do not all place that pair
+on the same queues, do both directions stay on the hinted first engine of
+group 0. When an engine is selected with `--h2dEngine` / `--d2hEngine` or
+`-g` / `-n`, both directions run without the hint, on the engines as selected,
+so `--h2dEngine=ccs0` times copies on the compute engine. The kernel driven
+tests never use the hint.
 
 ```
- ./ze_bandwidth -t bidir_h2d --immediate --useEvents
- ./ze_bandwidth -t bidir_h2d --immediate --useEvents --h2dEngine=bcs0 --d2hEngine=ccs0
+ ./ze_bandwidth -t h2d --immediate --useEvents
+ ./ze_bandwidth -t h2d --immediate --useEvents --h2dEngine=bcs0
 ```
 
 # Bidirectional tests
@@ -247,10 +286,12 @@ are different:
   the two directions contend for one memory controller, so a value below the
   threshold is expected rather than a misconfiguration.
 
-Both directions default to the same engine. With the default engines the copies
-carry the copy offload hint (see [Copy offload](#copy-offload)), so the driver
-decides which copy engines they run on, and ze_bandwidth prints a note at
-start-up instead:
+With the default engines the two directions run on different engines:
+Host-to-Device on `BCS0` and Device-to-Host on `BCS1`, or on `CCS0` when the
+device has a single copy engine (see [Copy offload](#copy-offload)). A device
+without a copy engine, or a set of devices whose queue groups differ, runs both
+directions on `CCS0` with the copy offload hint, so the driver decides which
+engines they run on, and ze_bandwidth prints a note at start-up instead:
 
 ```
 NOTE: both directions use CCS0, so the driver decides which copy engines they run on;

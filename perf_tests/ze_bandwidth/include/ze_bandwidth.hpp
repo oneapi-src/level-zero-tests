@@ -102,6 +102,7 @@ public:
   bool query_engines = false;
   bool enable_fixed_ordinal_index = false;
   bool enable_engine_names = false;
+  bool default_engine_pair = false;
   std::string h2d_engine_name;
   std::string d2h_engine_name;
   uint32_t command_queue_group_ordinal = 0;
@@ -259,11 +260,18 @@ private:
   long double event_overlap_nsec(ze_event_handle_t first,
                                  ze_event_handle_t second, uint32_t device_id);
 
-  bool resolve_engine_names(const std::vector<EngineId> &engines);
+  bool
+  resolve_engine_names(const std::vector<EngineId> &engines,
+                       const std::vector<std::vector<EngineId>> &other_devices);
   void validate_numeric_engines(uint32_t num_queue_groups);
   void validate_compute_engines(const std::vector<EngineId> &engines);
   void validate_additional_devices(void);
   void warn_if_directions_share_engine(const std::string &engine_label);
+  std::vector<ze_command_queue_group_properties_t>
+  queue_group_properties(uint32_t device_id);
+  void select_default_engine_pair(
+      const std::vector<EngineId> &engines,
+      const std::vector<std::vector<EngineId>> &other_devices);
   bool uses_two_engines(void) const;
   bool h2d_slot_needs_compute(void) const;
   bool d2h_slot_needs_compute(void) const;

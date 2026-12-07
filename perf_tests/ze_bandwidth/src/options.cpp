@@ -65,18 +65,26 @@ static const char *usage_str = R"HELP(
   -se                      select ending transfer size (bytes)
                             [default: 2^28]
   -q                       query for number of engines available
-  -d                       comma separated list of devices for 
-                            parallel h2d/d2h tests (default: 0)
+  -d                       comma separated list of devices; the copy tests
+                            run them at the same time, h2d_kernel, d2h_kernel
+                            and bidir_kernel one after another (default: 0;
+                            the all_to_host and host_to_all tests default to
+                            every device)
   -g, group                select engine group (default: 0).
                             when using bidir tests, a comma-separated list 
                             of engine groups may be passed, for h2d and d2h
   -n, number               select engine index (default: 0)
                             when using bidir tests, a comma-separated list 
-                            of engine groups may be passed, for h2d and d2h
+                            of engine indices may be passed, for h2d and d2h.
+                            a single -g / -n value selects the same engine
+                            for both directions
   --h2dEngine name         engine used for the Host-to-Device direction,
                             e.g. bcs0, bcs1, ccs0. mutually exclusive with -g / -n
   --d2hEngine name         engine used for the Device-to-Host direction,
                             e.g. bcs0, bcs1, ccs0. mutually exclusive with -g / -n
+                            in a test that drives two engines, naming one
+                            direction moves the other to a different engine;
+                            naming both runs them as named
   --useEvents              measure with GPU timestamps instead of the host timer
                             [default:  host timer]
   --immediate              use immediate command lists (default: disabled)
