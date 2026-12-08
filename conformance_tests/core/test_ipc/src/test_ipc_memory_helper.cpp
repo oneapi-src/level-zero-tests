@@ -12,13 +12,10 @@
 #include "test_ipc_memory.hpp"
 #include "net/test_ipc_comm.hpp"
 
-#include <boost/interprocess/shared_memory_object.hpp>
-#include <boost/interprocess/sync/named_semaphore.hpp>
-#include <boost/interprocess/mapped_region.hpp>
+#include "utils/utils_child.hpp"
+#include "utils/utils_interprocess.hpp"
 
 #include <level_zero/ze_api.h>
-
-namespace bipc = boost::interprocess;
 
 #ifdef __linux__
 template <lzt::command_list_mode_t Mode>
@@ -30,7 +27,7 @@ static void child_device_access_test(size_t size, ze_ipc_memory_flags_t flags) {
   ze_ipc_mem_handle_t ipc_handle;
   void *memory = nullptr;
 
-  bipc::named_semaphore semaphore(bipc::open_only, "ipc_memory_test_semaphore");
+  auto semaphore = lzt::named_semaphore::open("ipc_memory_test_semaphore");
   // Signal parent to send IPC handle
   semaphore.post();
 
@@ -52,12 +49,6 @@ static void child_device_access_test(size_t size, ze_ipc_memory_flags_t flags) {
   lzt::free_memory(context, buffer);
   lzt::destroy_command_bundle(cmd_bundle);
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 
 template <lzt::command_list_mode_t Mode>
@@ -73,7 +64,7 @@ static void child_subdevice_access_test(size_t size,
   ze_ipc_mem_handle_t ipc_handle;
   void *memory = nullptr;
 
-  bipc::named_semaphore semaphore(bipc::open_only, "ipc_memory_test_semaphore");
+  auto semaphore = lzt::named_semaphore::open("ipc_memory_test_semaphore");
   // Signal parent to send IPC handle
   semaphore.post();
 
@@ -102,12 +93,6 @@ static void child_subdevice_access_test(size_t size,
   EXPECT_ZE_RESULT_SUCCESS(zeMemCloseIpcHandle(context, memory));
   lzt::free_memory(context, buffer);
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 #endif
 
@@ -128,9 +113,8 @@ static void child_device_access_test_opaque(size_t size,
         cmd_queue_group_props, ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COPY,
         ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE);
     if (!copy_ordinal.has_value()) {
-      LOG_WARNING << "[Child] No copy-only engine available. Skipping.";
       lzt::destroy_context(context);
-      exit(0);
+      lzt::skip_child("No copy-only engine available");
     }
     ordinal = *copy_ordinal;
   }
@@ -157,12 +141,6 @@ static void child_device_access_test_opaque(size_t size,
   lzt::free_memory(context, buffer);
   lzt::destroy_command_bundle(cmd_bundle);
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 
 template <lzt::command_list_mode_t Mode>
@@ -221,12 +199,6 @@ static void child_subdevice_access_test_opaque(size_t size,
   lzt::free_memory(context, buffer);
   lzt::destroy_command_bundle(cmd_bundle);
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 
 static void child_host_access_test_opaque(size_t size,
@@ -245,12 +217,6 @@ static void child_host_access_test_opaque(size_t size,
 
   EXPECT_ZE_RESULT_SUCCESS(zeMemCloseIpcHandle(context, buffer));
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 
 template <lzt::command_list_mode_t Mode>
@@ -262,10 +228,10 @@ static void child_multidevice_access_test_opaque(
   auto devices = lzt::get_ze_devices(driver);
 
   if (devices.size() <= device_id_child || devices.size() <= device_id_parent) {
-    LOG_WARNING << "[Child] Device indices out of range. Required devices: "
-                << device_id_parent << " and " << device_id_child
-                << ", available: " << devices.size();
-    exit(0);
+    lzt::destroy_context(context);
+    FAIL() << "Device indices out of range. Required devices: "
+           << device_id_parent << " and " << device_id_child
+           << ", available: " << devices.size();
   }
 
   // Use the device specified by parent for accessing memory
@@ -279,10 +245,9 @@ static void child_multidevice_access_test_opaque(
         cmd_queue_group_props, ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COPY,
         ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE);
     if (!copy_ordinal.has_value()) {
-      LOG_WARNING << "[Child] No copy-only engine available on device "
-                  << device_id_child << ". Skipping.";
       lzt::destroy_context(context);
-      exit(0);
+      lzt::skip_child("No copy-only engine available on device " +
+                      std::to_string(device_id_child));
     }
     ordinal = *copy_ordinal;
   }
@@ -310,12 +275,6 @@ static void child_multidevice_access_test_opaque(
   lzt::free_memory(context, buffer);
   lzt::destroy_command_bundle(cmd_bundle);
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 
 // Child side of the IPC loop test.
@@ -369,12 +328,6 @@ static void child_physical_mem_ipc_test_opaque(size_t size,
   lzt::free_memory(context, write_buf);
   lzt::free_memory(context, read_buf);
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 
 template <lzt::command_list_mode_t Mode>
@@ -432,15 +385,9 @@ static void child_device_access_loop_test(const shared_data_loop_t &loop_data) {
   }
 
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 
-int main() {
+static void run_helper() {
   ze_result_t result = zeInit(0);
   if (result != ZE_RESULT_SUCCESS) {
     throw std::runtime_error("Child zeInit failed: " +
@@ -449,25 +396,10 @@ int main() {
   LOG_INFO << "[Child] Driver initialized\n";
 
   shared_data_t shared_data;
-  int count = 0;
-  int retries = 1000;
-  bipc::shared_memory_object shm;
-  while (true) {
-    try {
-      shm = bipc::shared_memory_object(bipc::open_only, "ipc_memory_test",
-                                       bipc::read_write);
-      break;
-    } catch (const bipc::interprocess_exception &ex) {
-      std::this_thread::yield();
-      std::this_thread::sleep_for(std::chrono::seconds(1));
-      if (++count == retries)
-        throw ex;
-    }
-  }
+  auto region =
+      lzt::shared_memory::open("ipc_memory_test", sizeof(shared_data_t));
 
-  shm.truncate(sizeof(shared_data_t));
-  bipc::mapped_region region(shm, bipc::read_only);
-  std::memcpy(&shared_data, region.get_address(), sizeof(shared_data_t));
+  std::memcpy(&shared_data, region.data(), sizeof(shared_data_t));
 
   switch (shared_data.test_type) {
   case TEST_DEVICE_ACCESS:
@@ -541,11 +473,10 @@ int main() {
     break;
   case TEST_LOOP_ACCESS: {
     // Open the secondary shared memory that carries all IPC handles
-    bipc::shared_memory_object shm_loop(
-        bipc::open_only, "ipc_memory_loop_handles", bipc::read_only);
-    bipc::mapped_region region_loop(shm_loop, bipc::read_only);
+    auto region_loop = lzt::shared_memory::open("ipc_memory_loop_handles",
+                                                sizeof(shared_data_loop_t));
     const shared_data_loop_t *loop_data_ptr =
-        static_cast<const shared_data_loop_t *>(region_loop.get_address());
+        static_cast<const shared_data_loop_t *>(region_loop.data());
     if (loop_data_ptr->mode == lzt::command_list_mode_t::immediate) {
       child_device_access_loop_test<lzt::command_list_mode_t::immediate>(
           *loop_data_ptr);
@@ -556,13 +487,10 @@ int main() {
     break;
   }
   default:
-    LOG_DEBUG << "Unrecognized test case";
-    exit(1);
+    throw std::runtime_error(
+        "Unrecognized test case " +
+        std::to_string(static_cast<int>(shared_data.test_type)));
   }
-
-  if (testing::Test::HasFailure()) {
-    LOG_DEBUG << "IPC Child Failed GTEST Check";
-    exit(1);
-  }
-  exit(0);
 }
+
+int main() { return lzt::run_child(run_helper); }

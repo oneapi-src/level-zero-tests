@@ -6,20 +6,17 @@
  *
  */
 
-#include <boost/asio/io_context.hpp>
-
 #ifdef __linux__
 #include <unistd.h>
 #endif
-#include <boost/interprocess/shared_memory_object.hpp>
-#include <boost/interprocess/sync/named_semaphore.hpp>
-#include <boost/interprocess/mapped_region.hpp>
-#include <boost/process.hpp>
-#include <boost/system/system_error.hpp>
+#include "utils/utils_child.hpp"
+#include "utils/utils_interprocess.hpp"
+#include <filesystem>
 
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "utils/utils.hpp"
+#include "utils/utils_process.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 #include "test_ipc_memory.hpp"
@@ -27,13 +24,16 @@
 
 #include <level_zero/ze_api.h>
 
-namespace bipc = boost::interprocess;
-
 namespace lzt = level_zero_tests;
 
 namespace {
 
 using lzt::to_u32;
+
+std::filesystem::path ipc_memory_helper() {
+  return lzt::find_helper_executable("test_ipc_memory_helper",
+                                     {std::filesystem::current_path() / "ipc"});
+}
 
 #ifdef __linux__
 template <lzt::command_list_mode_t Mode>
@@ -63,23 +63,19 @@ static void run_ipc_mem_access_test(ipc_mem_access_test_t test_type,
     }
   }
 
-  bipc::named_semaphore::remove("ipc_memory_test_semaphore");
-  bipc::named_semaphore semaphore(bipc::create_only,
-                                  "ipc_memory_test_semaphore", 0);
+  lzt::named_semaphore::remove("ipc_memory_test_semaphore");
+  auto semaphore = lzt::named_semaphore::create("ipc_memory_test_semaphore", 0);
 
-  bipc::shared_memory_object::remove("ipc_memory_test");
-  // launch child
-  boost::asio::io_context io_ctx;
-  boost::process::v2::process c(io_ctx, "./ipc/test_ipc_memory_helper", {});
+  lzt::shared_memory::remove("ipc_memory_test");
 
   ze_ipc_mem_handle_t ipc_handle = {};
   shared_data_t test_data = {
       test_type, TEST_SOCK, to_u32(size), flags, Mode, ipc_handle, 0, 0};
-  bipc::shared_memory_object shm(bipc::create_only, "ipc_memory_test",
-                                 bipc::read_write);
-  shm.truncate(sizeof(shared_data_t));
-  bipc::mapped_region region(shm, bipc::read_write);
-  std::memcpy(region.get_address(), &test_data, sizeof(shared_data_t));
+  auto region =
+      lzt::shared_memory::create("ipc_memory_test", sizeof(shared_data_t));
+  std::memcpy(region.data(), &test_data, sizeof(shared_data_t));
+
+  lzt::process c(ipc_memory_helper(), {});
 
   auto cmd_bundle = lzt::create_command_bundle<Mode>(context, device);
 
@@ -110,11 +106,10 @@ static void run_ipc_mem_access_test(ipc_mem_access_test_t test_type,
   lzt::send_ipc_handle(ipc_handle);
 
   // Free device memory once receiver is done
-  c.wait();
-  EXPECT_EQ(c.exit_code(), 0);
+  lzt::expect_child_exit(c);
 
   ASSERT_ZE_RESULT_SUCCESS(zeMemPutIpcHandle(context, ipc_handle));
-  bipc::shared_memory_object::remove("ipc_memory_test");
+  lzt::shared_memory::remove("ipc_memory_test");
 
   if (reserved) {
     lzt::unmap_and_free_reserved_memory(context, memory, reservedPhysicalMemory,
@@ -140,7 +135,7 @@ static void run_ipc_dev_mem_access_test_opaque(ipc_mem_access_test_t test_type,
   LOG_DEBUG << "[Parent] Driver initialized\n";
   lzt::print_platform_overview();
 
-  bipc::shared_memory_object::remove("ipc_memory_test");
+  lzt::shared_memory::remove("ipc_memory_test");
 
   ze_ipc_mem_handle_t ipc_handle = {};
 
@@ -238,38 +233,22 @@ static void run_ipc_dev_mem_access_test_opaque(ipc_mem_access_test_t test_type,
     ASSERT_NE(0, memcmp((void *)&ipc_handle, (void *)&ipc_handle_zero,
                         sizeof(ipc_handle)));
 
-    // launch child
-#ifdef _WIN32
-    std::string helper_path = ".\\ipc\\test_ipc_memory_helper.exe";
-#else
-    std::string helper_path = "./ipc/test_ipc_memory_helper";
-#endif
-    boost::asio::io_context io_ctx;
-    boost::process::v2::process c(io_ctx);
-    try {
-      c = boost::process::v2::process(io_ctx, helper_path, {});
-    } catch (const boost::system::system_error &e) {
-      std::cerr << "Failed to launch child process: " << e.what() << std::endl;
-      throw;
-    }
-
-    bipc::shared_memory_object shm(bipc::create_only, "ipc_memory_test",
-                                   bipc::read_write);
-    shm.truncate(sizeof(shared_data_t));
-    bipc::mapped_region region(shm, bipc::read_write);
+    auto region =
+        lzt::shared_memory::create("ipc_memory_test", sizeof(shared_data_t));
 
     // copy ipc handle data to shm
     shared_data_t test_data = {
         test_type, TEST_NONSOCK, to_u32(size),     flags,
         Mode,      ipc_handle,   device_id_parent, device_id_child};
-    std::memcpy(region.get_address(), &test_data, sizeof(shared_data_t));
+    std::memcpy(region.data(), &test_data, sizeof(shared_data_t));
+
+    lzt::process c(ipc_memory_helper(), {});
 
     // Free device memory once receiver is done
-    c.wait();
-    EXPECT_EQ(c.exit_code(), 0);
+    lzt::expect_child_exit(c);
 
     ASSERT_ZE_RESULT_SUCCESS(zeMemPutIpcHandle(context, ipc_handle));
-    bipc::shared_memory_object::remove("ipc_memory_test");
+    lzt::shared_memory::remove("ipc_memory_test");
 
     if (reserved) {
       lzt::unmap_and_free_reserved_memory(context, memory,
@@ -297,7 +276,7 @@ static void run_ipc_host_mem_access_test_opaque(size_t size,
 
   // Ensure shared memory object is removed in case it already exists
   // -- can happen if previous test exited abnormally
-  bipc::shared_memory_object::remove("ipc_memory_test");
+  lzt::shared_memory::remove("ipc_memory_test");
 
   ze_ipc_mem_handle_t ipc_handle = {};
 
@@ -314,25 +293,8 @@ static void run_ipc_host_mem_access_test_opaque(size_t size,
   ASSERT_NE(0, memcmp((void *)&ipc_handle, (void *)&ipc_handle_zero,
                       sizeof(ipc_handle)));
 
-  // Launch child
-#ifdef _WIN32
-  std::string helper_path = ".\\ipc\\test_ipc_memory_helper.exe";
-#else
-  std::string helper_path = "./ipc/test_ipc_memory_helper";
-#endif
-  boost::asio::io_context io_ctx;
-  boost::process::v2::process c(io_ctx);
-  try {
-    c = boost::process::v2::process(io_ctx, helper_path, {});
-  } catch (const boost::system::system_error &e) {
-    std::cerr << "Failed to launch child process: " << e.what() << std::endl;
-    throw;
-  }
-
-  bipc::shared_memory_object shm(bipc::create_only, "ipc_memory_test",
-                                 bipc::read_write);
-  shm.truncate(sizeof(shared_data_t));
-  bipc::mapped_region region(shm, bipc::read_write);
+  auto region =
+      lzt::shared_memory::create("ipc_memory_test", sizeof(shared_data_t));
 
   // Copy ipc handle data to shm
   shared_data_t test_data = {TEST_HOST_ACCESS,
@@ -343,14 +305,15 @@ static void run_ipc_host_mem_access_test_opaque(size_t size,
                              ipc_handle,
                              0,
                              0};
-  std::memcpy(region.get_address(), &test_data, sizeof(shared_data_t));
+  std::memcpy(region.data(), &test_data, sizeof(shared_data_t));
+
+  lzt::process c(ipc_memory_helper(), {});
 
   // Free device memory once receiver is done
-  c.wait();
-  EXPECT_EQ(c.exit_code(), 0);
+  lzt::expect_child_exit(c);
 
   ASSERT_ZE_RESULT_SUCCESS(zeMemPutIpcHandle(context, ipc_handle));
-  bipc::shared_memory_object::remove("ipc_memory_test");
+  lzt::shared_memory::remove("ipc_memory_test");
 
   lzt::free_memory(context, buffer);
   lzt::destroy_context(context);
@@ -370,7 +333,7 @@ static void run_ipc_mem_access_test_opaque_with_properties(
   LOG_DEBUG << "[Parent] Driver initialized\n";
   lzt::print_platform_overview();
 
-  bipc::shared_memory_object::remove("ipc_memory_test");
+  lzt::shared_memory::remove("ipc_memory_test");
 
   ze_ipc_mem_handle_t ipc_handle = {};
 
@@ -443,6 +406,7 @@ static void run_ipc_mem_access_test_opaque_with_properties(
   }
 
   // Test each device pair (or single iteration for non-multidevice tests)
+  size_t tested_pairs = 0;
   for (const auto &pair : device_pairs_to_test) {
     if (test_type == TEST_MULTIDEVICE_ACCESS) {
       device_id_parent = pair.first;
@@ -464,12 +428,24 @@ static void run_ipc_mem_access_test_opaque_with_properties(
           cmd_queue_group_props, ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COPY,
           ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE);
       if (!copy_ordinal.has_value()) {
-        LOG_WARNING << "[Parent] No copy-only engine available. Skipping test.";
-        lzt::destroy_context(context);
-        GTEST_SKIP();
+        LOG_WARNING << "[Parent] No copy-only engine available on device "
+                    << device_id_parent << ". Skipping it.";
+        continue;
       }
       ordinal = *copy_ordinal;
+      if (test_type == TEST_MULTIDEVICE_ACCESS &&
+          !lzt::get_queue_ordinal(
+               lzt::get_command_queue_group_properties(
+                   lzt::get_ze_devices(driver)[device_id_child]),
+               ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COPY,
+               ZE_COMMAND_QUEUE_GROUP_PROPERTY_FLAG_COMPUTE)
+               .has_value()) {
+        LOG_WARNING << "[Parent] No copy-only engine available on device "
+                    << device_id_child << ". Skipping it.";
+        continue;
+      }
     }
+    ++tested_pairs;
 
     auto cmd_bundle =
         use_copy_engine
@@ -505,38 +481,22 @@ static void run_ipc_mem_access_test_opaque_with_properties(
     ASSERT_NE(0, memcmp((void *)&ipc_handle, (void *)&ipc_handle_zero,
                         sizeof(ipc_handle)));
 
-    // launch child
-#ifdef _WIN32
-    std::string helper_path = ".\\ipc\\test_ipc_memory_helper.exe";
-#else
-    std::string helper_path = "./ipc/test_ipc_memory_helper";
-#endif
-    boost::asio::io_context io_ctx;
-    boost::process::v2::process c(io_ctx);
-    try {
-      c = boost::process::v2::process(io_ctx, helper_path, {});
-    } catch (const boost::system::system_error &e) {
-      std::cerr << "Failed to launch child process: " << e.what() << std::endl;
-      throw;
-    }
-
-    bipc::shared_memory_object shm(bipc::create_only, "ipc_memory_test",
-                                   bipc::read_write);
-    shm.truncate(sizeof(shared_data_t));
-    bipc::mapped_region region(shm, bipc::read_write);
+    auto region =
+        lzt::shared_memory::create("ipc_memory_test", sizeof(shared_data_t));
 
     // copy ipc handle data to shm
     shared_data_t test_data = {
         test_type,  TEST_NONSOCK,     to_u32(size),    flags,          Mode,
         ipc_handle, device_id_parent, device_id_child, use_copy_engine};
-    std::memcpy(region.get_address(), &test_data, sizeof(shared_data_t));
+    std::memcpy(region.data(), &test_data, sizeof(shared_data_t));
+
+    lzt::process c(ipc_memory_helper(), {});
 
     // Free device memory once receiver is done
-    c.wait();
-    EXPECT_EQ(c.exit_code(), 0);
+    lzt::expect_child_exit(c);
 
     ASSERT_ZE_RESULT_SUCCESS(zeMemPutIpcHandle(context, ipc_handle));
-    bipc::shared_memory_object::remove("ipc_memory_test");
+    lzt::shared_memory::remove("ipc_memory_test");
 
     if (reserved) {
       lzt::unmap_and_free_reserved_memory(context, memory,
@@ -550,6 +510,9 @@ static void run_ipc_mem_access_test_opaque_with_properties(
   } // end for (each device pair)
 
   lzt::destroy_context(context);
+  if (tested_pairs == 0) {
+    GTEST_SKIP() << "No copy-only engine available";
+  }
 }
 
 #ifdef __linux__
@@ -1253,8 +1216,8 @@ static void run_ipc_mem_access_loop_test(uint32_t num_iterations, size_t size,
   LOG_DEBUG << "[Parent] Driver initialized\n";
   lzt::print_platform_overview();
 
-  bipc::shared_memory_object::remove("ipc_memory_test");
-  bipc::shared_memory_object::remove("ipc_memory_loop_handles");
+  lzt::shared_memory::remove("ipc_memory_test");
+  lzt::shared_memory::remove("ipc_memory_loop_handles");
 
   auto driver = lzt::get_default_driver();
   auto context = lzt::create_context(driver);
@@ -1303,45 +1266,27 @@ static void run_ipc_mem_access_loop_test(uint32_t num_iterations, size_t size,
   // Create BOTH shared memory objects before launching the child to avoid
   // any race between creation and child startup.
   {
-    bipc::shared_memory_object shm_main(bipc::create_only, "ipc_memory_test",
-                                        bipc::read_write);
-    shm_main.truncate(sizeof(shared_data_t));
-    bipc::mapped_region region(shm_main, bipc::read_write);
-    std::memcpy(region.get_address(), &indicator, sizeof(shared_data_t));
+    auto region =
+        lzt::shared_memory::create("ipc_memory_test", sizeof(shared_data_t));
+    std::memcpy(region.data(), &indicator, sizeof(shared_data_t));
   }
   {
-    bipc::shared_memory_object shm_loop(
-        bipc::create_only, "ipc_memory_loop_handles", bipc::read_write);
-    shm_loop.truncate(sizeof(shared_data_loop_t));
-    bipc::mapped_region region(shm_loop, bipc::read_write);
-    std::memcpy(region.get_address(), loop_data.get(),
-                sizeof(shared_data_loop_t));
+    auto region = lzt::shared_memory::create("ipc_memory_loop_handles",
+                                             sizeof(shared_data_loop_t));
+    std::memcpy(region.data(), loop_data.get(), sizeof(shared_data_loop_t));
   }
 
-#ifdef _WIN32
-  std::string helper_path = ".\\ipc\\test_ipc_memory_helper.exe";
-#else
-  std::string helper_path = "./ipc/test_ipc_memory_helper";
-#endif
-  boost::asio::io_context io_ctx;
-  boost::process::v2::process c(io_ctx);
-  try {
-    c = boost::process::v2::process(io_ctx, helper_path, {});
-  } catch (const boost::system::system_error &e) {
-    std::cerr << "Failed to launch child process: " << e.what() << std::endl;
-    throw;
-  }
+  lzt::process c(ipc_memory_helper(), {});
 
-  c.wait();
-  EXPECT_EQ(c.exit_code(), 0);
+  lzt::expect_child_exit(c);
 
   for (uint32_t i = 0; i < num_iterations; i++) {
     ASSERT_ZE_RESULT_SUCCESS(
         zeMemPutIpcHandle(context, loop_data->ipc_handles[i]));
   }
 
-  bipc::shared_memory_object::remove("ipc_memory_test");
-  bipc::shared_memory_object::remove("ipc_memory_loop_handles");
+  lzt::shared_memory::remove("ipc_memory_test");
+  lzt::shared_memory::remove("ipc_memory_loop_handles");
 
   for (uint32_t i = 0; i < num_iterations; i++) {
     lzt::free_memory(context, dev_bufs[i]);
@@ -1380,7 +1325,7 @@ static void run_ipc_physical_mem_getipchwithprops_opaque(
   LOG_DEBUG << "[Parent] Driver initialized\n";
   lzt::print_platform_overview();
 
-  bipc::shared_memory_object::remove("ipc_memory_test");
+  lzt::shared_memory::remove("ipc_memory_test");
 
   auto driver = lzt::get_default_driver();
 
@@ -1426,24 +1371,8 @@ static void run_ipc_physical_mem_getipchwithprops_opaque(
   ASSERT_NE(0, memcmp((void *)&ipc_handle, (void *)&ipc_handle_zero,
                       sizeof(ipc_handle)));
 
-#ifdef _WIN32
-  std::string helper_path = ".\\ipc\\test_ipc_memory_helper.exe";
-#else
-  std::string helper_path = "./ipc/test_ipc_memory_helper";
-#endif
-  boost::asio::io_context io_ctx;
-  boost::process::v2::process c(io_ctx);
-  try {
-    c = boost::process::v2::process(io_ctx, helper_path, {});
-  } catch (const boost::system::system_error &e) {
-    std::cerr << "Failed to launch child process: " << e.what() << std::endl;
-    throw;
-  }
-
-  bipc::shared_memory_object shm(bipc::create_only, "ipc_memory_test",
-                                 bipc::read_write);
-  shm.truncate(sizeof(shared_data_t));
-  bipc::mapped_region region(shm, bipc::read_write);
+  auto region =
+      lzt::shared_memory::create("ipc_memory_test", sizeof(shared_data_t));
 
   shared_data_t test_data = {TEST_PHYSICAL_MEM_ACCESS,
                              TEST_NONSOCK,
@@ -1453,13 +1382,14 @@ static void run_ipc_physical_mem_getipchwithprops_opaque(
                              ipc_handle,
                              0,
                              0};
-  std::memcpy(region.get_address(), &test_data, sizeof(shared_data_t));
+  std::memcpy(region.data(), &test_data, sizeof(shared_data_t));
 
-  c.wait();
-  EXPECT_EQ(c.exit_code(), 0);
+  lzt::process c(ipc_memory_helper(), {});
+
+  lzt::expect_child_exit(c);
 
   ASSERT_ZE_RESULT_SUCCESS(zeMemPutIpcHandle(context, ipc_handle));
-  bipc::shared_memory_object::remove("ipc_memory_test");
+  lzt::shared_memory::remove("ipc_memory_test");
 
   // After the child has written its data pattern and exited, map the physical
   // memory virtually in the parent and verify the child's writes are visible.
