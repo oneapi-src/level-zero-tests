@@ -7,17 +7,15 @@
  */
 
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 #include "test_ipc_put_handle.hpp"
 #include "net/test_ipc_comm.hpp"
 
-#include <boost/interprocess/shared_memory_object.hpp>
-#include <boost/interprocess/mapped_region.hpp>
+#include "utils/utils_interprocess.hpp"
 
 #include <level_zero/ze_api.h>
-
-namespace bipc = boost::interprocess;
 
 #ifdef __linux__
 template <lzt::command_list_mode_t Mode>
@@ -50,12 +48,6 @@ static void child_put_device_test(size_t size, ze_ipc_memory_flags_t flags) {
   lzt::free_memory(context, buffer);
   lzt::destroy_command_bundle(cmd_bundle);
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 
 template <lzt::command_list_mode_t Mode>
@@ -98,15 +90,9 @@ static void child_put_subdevice_test(size_t size, ze_ipc_memory_flags_t flags) {
   ASSERT_ZE_RESULT_SUCCESS(zeMemCloseIpcHandle(context, memory));
   lzt::free_memory(context, buffer);
   lzt::destroy_context(context);
-
-  if (::testing::Test::HasFailure()) {
-    exit(1);
-  } else {
-    exit(0);
-  }
 }
 
-int main() {
+static void run_helper() {
   ze_result_t result = zeInit(0);
   if (result != ZE_RESULT_SUCCESS) {
     throw std::runtime_error("Child zeInit failed: " +
@@ -115,25 +101,10 @@ int main() {
   LOG_INFO << "[Child] Driver initialized\n";
 
   shared_data_t shared_data;
-  int count = 0;
-  int retries = 1000;
-  bipc::shared_memory_object shm;
-  while (true) {
-    try {
-      shm = bipc::shared_memory_object(bipc::open_only, "ipc_put_handle_test",
-                                       bipc::read_write);
-      break;
-    } catch (const bipc::interprocess_exception &ex) {
-      sched_yield();
-      sleep(1);
-      if (++count == retries)
-        throw ex;
-    }
-  }
+  auto region =
+      lzt::shared_memory::open("ipc_put_handle_test", sizeof(shared_data_t));
 
-  shm.truncate(sizeof(shared_data_t));
-  bipc::mapped_region region(shm, bipc::read_only);
-  std::memcpy(&shared_data, region.get_address(), sizeof(shared_data_t));
+  std::memcpy(&shared_data, region.data(), sizeof(shared_data_t));
 
   switch (shared_data.test_type) {
   case TEST_PUT_DEVICE_ACCESS:
@@ -155,16 +126,13 @@ int main() {
     }
     break;
   default:
-    LOG_DEBUG << "Unrecognized test case";
-    exit(1);
+    throw std::runtime_error(
+        "Unrecognized test case " +
+        std::to_string(static_cast<int>(shared_data.test_type)));
   }
-
-  if (testing::Test::HasFailure()) {
-    LOG_DEBUG << "IPC Child Failed GTEST Check";
-    exit(1);
-  }
-  exit(0);
 }
+
+int main() { return lzt::run_child(run_helper); }
 #else // Windows
 int main() { exit(0); }
 #endif

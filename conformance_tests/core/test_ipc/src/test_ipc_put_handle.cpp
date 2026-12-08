@@ -6,23 +6,22 @@
  *
  */
 
-#include <boost/asio/io_context.hpp>
-
 #ifdef __linux__
 #include <unistd.h>
-#include <boost/interprocess/shared_memory_object.hpp>
-#include <boost/interprocess/mapped_region.hpp>
-#include <boost/process.hpp>
+#include "utils/utils_child.hpp"
+#include "utils/utils_interprocess.hpp"
 #endif
 
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "utils/utils.hpp"
+#include "utils/utils_process.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 #include "test_ipc_put_handle.hpp"
 #include "net/test_ipc_comm.hpp"
 
+#include <filesystem>
 #include <thread>
 #include <level_zero/ze_api.h>
 
@@ -33,7 +32,10 @@ using lzt::to_u64;
 namespace {
 #ifdef __linux__
 
-namespace bipc = boost::interprocess;
+std::filesystem::path ipc_put_handle_helper() {
+  return lzt::find_helper_executable("test_ipc_put_handle_helper",
+                                     {std::filesystem::current_path() / "ipc"});
+}
 
 template <lzt::command_list_mode_t Mode>
 static void run_ipc_put_handle_test(ipc_put_mem_access_test_t test_type,
@@ -48,17 +50,14 @@ static void run_ipc_put_handle_test(ipc_put_mem_access_test_t test_type,
   LOG_DEBUG << "[Parent] Driver initialized\n";
   lzt::print_platform_overview();
 
-  bipc::shared_memory_object::remove("ipc_put_handle_test");
-  // launch child
-  boost::asio::io_context io_ctx;
-  boost::process::v2::process c(io_ctx, "./ipc/test_ipc_put_handle_helper", {});
+  lzt::shared_memory::remove("ipc_put_handle_test");
 
   shared_data_t test_data = {test_type, size, flags, Mode};
-  bipc::shared_memory_object shm(bipc::create_only, "ipc_put_handle_test",
-                                 bipc::read_write);
-  shm.truncate(sizeof(shared_data_t));
-  bipc::mapped_region region(shm, bipc::read_write);
-  std::memcpy(region.get_address(), &test_data, sizeof(shared_data_t));
+  auto region =
+      lzt::shared_memory::create("ipc_put_handle_test", sizeof(shared_data_t));
+  std::memcpy(region.data(), &test_data, sizeof(shared_data_t));
+
+  lzt::process c(ipc_put_handle_helper(), {});
 
   auto driver = lzt::get_default_driver();
   auto context = lzt::create_context(driver);
@@ -102,11 +101,10 @@ static void run_ipc_put_handle_test(ipc_put_mem_access_test_t test_type,
   lzt::send_ipc_handle(ipc_handle);
 
   // Free device memory once receiver is done
-  c.wait();
-  EXPECT_EQ(c.exit_code(), 0);
+  lzt::expect_child_exit(c);
 
   ASSERT_ZE_RESULT_SUCCESS(zeMemPutIpcHandle(context, ipc_handle));
-  bipc::shared_memory_object::remove("ipc_put_handle_test");
+  lzt::shared_memory::remove("ipc_put_handle_test");
 
   if (reserved) {
     lzt::unmap_and_free_reserved_memory(context, memory, reservedPhysicalMemory,
