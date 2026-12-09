@@ -1877,6 +1877,7 @@ void get_metric_groups_supporting_dma_buf(
     metric_group_type.pNext = nullptr;
     metric_group_type.type = ZET_METRIC_GROUP_TYPE_EXP_FLAG_FORCE_UINT32;
     zet_metric_group_properties_t metric_group_properties = {};
+    metric_group_properties.stype = ZET_STRUCTURE_TYPE_METRIC_GROUP_PROPERTIES;
     metric_group_properties.pNext = &metric_group_type;
     ASSERT_ZE_RESULT_SUCCESS(zetMetricGroupGetProperties(
         metric_group_handle, &metric_group_properties));
@@ -1897,6 +1898,7 @@ void metric_get_dma_buf_fd_and_size(
   dma_buf_properties.size = 0;
 
   zet_metric_group_properties_t metric_group_properties = {};
+  metric_group_properties.stype = ZET_STRUCTURE_TYPE_METRIC_GROUP_PROPERTIES;
   metric_group_properties.pNext = &dma_buf_properties;
 
   ASSERT_ZE_RESULT_SUCCESS(zetMetricGroupGetProperties(
