@@ -7,6 +7,7 @@
  */
 
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 
@@ -53,35 +54,22 @@ void compare_devices_in_flat_and_composite(
 #endif // USE_ZESINIT
 }
 
-int main() {
-
+static void run_sysman_device_hierarchy_helper() {
 #ifdef USE_ZESINIT
-  ze_result_t result = zesInit(0);
-  if (result) {
-    throw std::runtime_error("Child Process : zesInit failed: " +
-                             level_zero_tests::to_string(result));
-    exit(1);
-  }
+  ASSERT_ZE_RESULT_SUCCESS(zesInit(0));
   LOG_INFO << "Child Process : Sysman initialized";
 #else  // USE_ZESINIT
   lzt::putenv("ZES_ENABLE_SYSMAN", "1");
   const auto is_sysman_enabled = lzt::getenv("ZES_ENABLE_SYSMAN");
   if (!is_sysman_enabled) {
-    LOG_INFO << "Child Process : Sysman is not Enabled";
-    exit(1);
+    FAIL() << "Child Process : Sysman is not Enabled";
   } else {
     auto is_sysman_enabled_int = atoi(is_sysman_enabled->c_str());
     if (is_sysman_enabled_int == 1) {
-      ze_result_t result = zeInit(0);
-      if (result) {
-        throw std::runtime_error("zeInit failed: " +
-                                 level_zero_tests::to_string(result));
-        exit(1);
-      }
+      ASSERT_ZE_RESULT_SUCCESS(zeInit(0));
       LOG_INFO << "Child Process : Driver initialized";
     } else {
-      LOG_INFO << "Child Process : Sysman is not Enabled";
-      exit(1);
+      FAIL() << "Child Process : Sysman is not Enabled";
     }
   }
 #endif // USE_ZESINIT
@@ -94,6 +82,6 @@ int main() {
 
   compare_devices_in_flat_and_composite(flat_mode_sysman_devices,
                                         composite_mode_sysman_devices);
-
-  exit(0);
 }
+
+int main() { return lzt::run_child(run_sysman_device_hierarchy_helper); }

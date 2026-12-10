@@ -9,6 +9,7 @@
 #include <array>
 
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 
@@ -79,8 +80,7 @@ bool compare_core_and_sysman_uuid(std::vector<device_uuid> core_uuids,
       std::equal(core_uuids.begin(), core_uuids.end(), sysman_uuids.begin()));
 }
 
-int main(int argc, char **argv) {
-
+static void run_sysman_device_helper() {
   const auto device_hierarchy_env = lzt::getenv("ZE_FLAT_DEVICE_HIERARCHY");
   EXPECT_TRUE(device_hierarchy_env.has_value());
   const std::string device_hierarchy = device_hierarchy_env.value_or("NULL");
@@ -91,12 +91,7 @@ int main(int argc, char **argv) {
   EXPECT_FALSE(ze_devices.empty());
 
   LOG_INFO << "Child process started for ZESINIT";
-  ze_result_t result = zesInit(0);
-  if (result) {
-    throw std::runtime_error("Child Process : zesInit failed : " +
-                             level_zero_tests::to_string(result));
-    exit(1);
-  }
+  ASSERT_ZE_RESULT_SUCCESS(zesInit(0));
   LOG_INFO << "Child Process : Sysman initialized";
   // We must retrieve the SysMan Drivers on the system, then verify that the
   // driver has valid devices. The first driver with valid devices will be used.
@@ -109,6 +104,7 @@ int main(int argc, char **argv) {
       break;
     }
   }
+  ASSERT_NE(zes_driver_used, nullptr) << "No Sysman driver has devices";
   auto sysman_devices = lzt::get_zes_devices(
       lzt::get_zes_device_count(zes_driver_used), zes_driver_used);
   EXPECT_FALSE(sysman_devices.empty());
@@ -148,6 +144,6 @@ int main(int argc, char **argv) {
 
   EXPECT_TRUE(
       compare_core_and_sysman_uuid(ze_device_uuids, sysman_device_uuids));
-
-  exit(0);
 }
+
+int main() { return lzt::run_child(run_sysman_device_helper); }

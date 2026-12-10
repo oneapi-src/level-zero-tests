@@ -6,22 +6,20 @@
  *
  */
 
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/read.hpp>
-
 #include "gtest/gtest.h"
 
 #include "logging/logging.hpp"
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
+#include "utils/utils_process.hpp"
 #include "test_harness/test_harness.hpp"
 
-#include <boost/process.hpp>
 #include <filesystem>
 #include <thread>
 #include <cctype>
 #include <sstream>
+#include <cstring>
 
-namespace bp = boost::process::v2;
 namespace fs = std::filesystem;
 
 namespace lzt = level_zero_tests;
@@ -78,26 +76,16 @@ void run_device_hierarchy_child_process() {
       "test_sysman_device_hierarchy_helper", {helper_path});
 #endif
 
-  boost::asio::io_context io_ctx;
-  bp::popen enumerate_devices_process(io_ctx, helper.native(), {});
-  std::string child_output;
-  boost::system::error_code ec;
-  boost::asio::read(enumerate_devices_process,
-                    boost::asio::dynamic_buffer(child_output), ec);
-  enumerate_devices_process.wait();
+  const auto child_result = lzt::run_process_with_timeout(helper, {});
 
   LOG_INFO << "Child Process Logs";
-  std::istringstream output_stream(child_output);
+  std::istringstream output_stream(child_result.output);
   std::string result_string;
   while (std::getline(output_stream, result_string)) {
     std::cout << result_string << "\n"; // Logs from Child Process
-    if (result_string.find("Failure") != std::string::npos) {
-      ADD_FAILURE() << "Test Case failed";
-      return;
-    }
   }
 
-  ASSERT_EQ(enumerate_devices_process.exit_code(), 0);
+  lzt::expect_child_exit(child_result);
 }
 
 #ifdef USE_ZESINIT
@@ -109,25 +97,15 @@ static void run_child_process(const std::string &device_hierarchy) {
   fs::path helper = lzt::find_helper_executable(
       "test_sysman_device_helper_zesinit", {helper_path});
 
-  boost::asio::io_context io_ctx;
-  bp::popen validate_deviceUUID_process(io_ctx, helper.native(), {},
-                                        bp::process_environment{child_env});
-  std::string output;
-  boost::system::error_code ec;
-  boost::asio::read(validate_deviceUUID_process,
-                    boost::asio::dynamic_buffer(output), ec);
-  validate_deviceUUID_process.wait();
+  const auto child_result =
+      lzt::run_process_with_timeout(helper, {}, {child_env});
   std::cout << std::endl;
-  std::istringstream output_stream(output);
+  std::istringstream output_stream(child_result.output);
   std::string result_string;
   while (std::getline(output_stream, result_string)) {
     std::cout << result_string << "\n"; // Display logs from Child Process
-    if (result_string.find("Failure") != std::string::npos) {
-      ADD_FAILURE() << "Test Case failed";
-      return;
-    }
   }
-  ASSERT_EQ(validate_deviceUUID_process.exit_code(), 0);
+  lzt::expect_child_exit(child_result);
 }
 
 LZT_TEST_F(
