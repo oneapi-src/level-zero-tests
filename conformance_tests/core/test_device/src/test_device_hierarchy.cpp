@@ -9,11 +9,14 @@
 #include "gtest/gtest.h"
 
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
 #include "utils/utils_process.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 #include <regex>
 
+#include <algorithm>
+#include <cctype>
 #include <sstream>
 #include <filesystem>
 
@@ -37,52 +40,40 @@ static void run_child_process(uint32_t num_devices,
   LOG_INFO << "[Device Hierarchy: " << device_hierarchy << "]";
 
   const auto child_result =
-      lzt::run_process_with_timeout(helper, {}, child_env);
-  ASSERT_FALSE(child_result.timed_out)
-      << "Timed out waiting for helper output and exit after "
-      << lzt::default_process_timeout.count() << " seconds\n"
-      << child_result.output;
+      lzt::run_process_with_timeout(helper, {}, {child_env});
+  if (!lzt::expect_child_exit(child_result)) {
+    LOG_INFO << "Helper output:\n" << child_result.output;
+    return;
+  }
   std::istringstream child_output(child_result.output);
 
-  int num_devices_child = -1;
   std::string result_string;
   std::getline(child_output, result_string);
   // trim trailing whitespace from result_string
-  result_string.erase(std::find_if(result_string.rbegin(), result_string.rend(),
-                                   [](int ch) { return !std::isspace(ch); })
-                          .base(),
-                      result_string.end());
+  result_string.erase(
+      std::find_if(result_string.rbegin(), result_string.rend(),
+                   [](unsigned char ch) { return !std::isspace(ch); })
+          .base(),
+      result_string.end());
 
   // ensure that the output matches the expected format:
-  while (!std::regex_match(result_string, std::regex("[0-1]:[0-9]+"))) {
+  while (!std::regex_match(result_string, std::regex("0:[0-9]+"))) {
     LOG_INFO << result_string;
     if (!std::getline(child_output, result_string)) {
       ADD_FAILURE() << "Error reading from child process: no device count";
       return;
     }
-    result_string.erase(std::find_if(result_string.rbegin(),
-                                     result_string.rend(),
-                                     [](int ch) { return !std::isspace(ch); })
-                            .base(),
-                        result_string.end());
+    result_string.erase(
+        std::find_if(result_string.rbegin(), result_string.rend(),
+                     [](unsigned char ch) { return !std::isspace(ch); })
+            .base(),
+        result_string.end());
   }
 
-  LOG_INFO << "Result from Child (RETURN CODE : NUMBER of DEVICES) : "
-           << result_string;
+  LOG_INFO << "Device count from child: " << result_string;
 
-  auto result_code =
-      std::stoul(result_string.substr(0, result_string.find(":")));
-  if (result_code) {
-    result_string.clear();
-    std::getline(child_output, result_string);
-    ADD_FAILURE() << "Child process exited with error getting driver devices: "
-                  << result_string;
-  } else {
-    num_devices_child =
-        std::stoi(result_string.substr(result_string.find(":") + 1));
-    EXPECT_EQ(num_devices_child, num_devices);
-  }
-  ASSERT_EQ(child_result.exit_code, 0);
+  EXPECT_EQ(std::stoi(result_string.substr(result_string.find(":") + 1)),
+            num_devices);
 }
 
 LZT_TEST(

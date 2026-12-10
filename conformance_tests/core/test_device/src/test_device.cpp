@@ -6,21 +6,25 @@
  *
  */
 
-#include <boost/asio/io_context.hpp>
-#include <boost/asio/read.hpp>
-
 #include <regex>
 #include "gtest/gtest.h"
 
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
+#include "utils/utils_process.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 
-#include <boost/process.hpp>
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cstring>
 #include <filesystem>
+#include <optional>
 #include <sstream>
+#include <utility>
+#include <vector>
 
-namespace bp = boost::process::v2;
 namespace fs = std::filesystem;
 
 namespace lzt = level_zero_tests;
@@ -34,44 +38,20 @@ using lzt::to_u32;
 using lzt::to_u64;
 using lzt::to_u8;
 
-bool comparePciIdBusNumber(std::string &bdfString1, std::string &bdfString2) {
-  // bdf1[0] would be domain, bdf1[1] would be bus, bdf1[2] would be device
-  // bdf1[3] would be function
-  std::vector<int> bdf1;
-
-  // bdf2[0] would be domain, bdf2[1] would be bus, bdf2[2] would be device
-  // bdf2[3] would be function
-  std::vector<int> bdf2;
-
-  // Tokenize the input string based on ":" or "."
-  std::stringstream ss(bdfString1);
-  std::string token;
-  while (std::getline(ss, token, ':') || std::getline(ss, token, '.')) {
-    // Convert each token to an integer and store it in the vector
-    bdf1.push_back(std::stoi(token));
+// The PCI order helper prints one "domain:bus:device.function" line per device.
+std::optional<std::array<unsigned long long, 4>>
+parse_bdf(const std::string &line) {
+  static const std::regex bdf_format(
+      "([0-9]{1,10}):([0-9]{1,10}):([0-9]{1,10})\\.([0-9]{1,10})");
+  std::smatch fields;
+  if (!std::regex_match(line, fields, bdf_format)) {
+    return std::nullopt;
   }
-
-  ss.str(""); // Clear the underlying string of ss
-  ss.clear(); // Reset error flags
-  ss << bdfString2;
-  while (std::getline(ss, token, ':') || std::getline(ss, token, '.')) {
-    // Convert each token to an integer and store it in the vector
-    bdf2.push_back(std::stoi(token));
+  std::array<unsigned long long, 4> bdf{};
+  for (size_t i = 0; i < bdf.size(); ++i) {
+    bdf[i] = std::stoull(fields[i + 1].str());
   }
-
-  if (bdf1[0] != bdf2[0]) {
-    return (bdf1[0] < bdf2[0]);
-  }
-
-  if (bdf1[1] != bdf2[1]) {
-    return (bdf1[1] < bdf2[1]);
-  }
-
-  if (bdf1[2] != bdf2[2]) {
-    return (bdf1[2] < bdf2[2]);
-  }
-
-  return bdf1[3] < bdf2[3];
+  return bdf;
 }
 
 static void run_child_process(uint32_t device_count,
@@ -83,34 +63,35 @@ static void run_child_process(uint32_t device_count,
   fs::path helper = lzt::find_helper_executable("test_pci_device_order_helper",
                                                 {helper_path});
 
-  boost::asio::io_context io_ctx;
-  bp::popen get_devices_process(io_ctx, helper.native(), {},
-                                bp::process_environment{child_env});
-  std::string output;
-  boost::system::error_code ec;
-  boost::asio::read(get_devices_process, boost::asio::dynamic_buffer(output),
-                    ec);
-  get_devices_process.wait();
+  const auto child_result =
+      lzt::run_process_with_timeout(helper, {}, {child_env});
+  if (!lzt::expect_child_exit(child_result)) {
+    LOG_INFO << "Helper output:\n" << child_result.output;
+    return;
+  }
 
-  std::istringstream output_stream(output);
-  const std::string child_fail = "zeInit failed";
-  std::vector<std::string> bdfString(device_count);
-  for (uint32_t i = 0U; i < device_count; i++) {
-    std::getline(output_stream, bdfString[i]);
-    // trim trailing whitespace from result_string
-    bdfString[i].erase(std::find_if(bdfString[i].rbegin(), bdfString[i].rend(),
-                                    [](int ch) { return !std::isspace(ch); })
-                           .base(),
-                       bdfString[i].end());
-    if (bdfString[i].compare(child_fail) == 0) {
-      FAIL() << "zeInit Failure in child process";
+  std::vector<std::pair<std::array<unsigned long long, 4>, std::string>> bdfs;
+  std::istringstream output_stream(child_result.output);
+  for (std::string line; std::getline(output_stream, line);) {
+    line.erase(std::find_if(line.rbegin(), line.rend(),
+                            [](unsigned char ch) { return !std::isspace(ch); })
+                   .base(),
+               line.end());
+    if (const auto bdf = parse_bdf(line)) {
+      bdfs.emplace_back(*bdf, line);
     }
   }
-  std::vector<std::string> bdfStringSorted(bdfString.begin(), bdfString.end());
-  std::sort(bdfStringSorted.begin(), bdfStringSorted.end(),
-            comparePciIdBusNumber);
-  for (uint32_t i = 0U; i < device_count; i++) {
-    EXPECT_STREQ(bdfString[i].c_str(), bdfStringSorted[i].c_str());
+  ASSERT_EQ(bdfs.size(), device_count)
+      << "PCI order helper printed " << bdfs.size() << " addresses for "
+      << device_count << " devices. Helper output:\n"
+      << child_result.output;
+
+  auto sorted = bdfs;
+  std::stable_sort(
+      sorted.begin(), sorted.end(),
+      [](const auto &a, const auto &b) { return a.first < b.first; });
+  for (size_t i = 0; i < bdfs.size(); i++) {
+    EXPECT_EQ(bdfs[i].second, sorted[i].second) << "at index " << i;
   }
 }
 

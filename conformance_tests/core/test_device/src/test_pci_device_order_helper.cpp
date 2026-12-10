@@ -7,34 +7,32 @@
  */
 
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 
 namespace lzt = level_zero_tests;
 
 int main(int argc, char **argv) {
-  ze_result_t result = zeInit(0);
-  if (result != ZE_RESULT_SUCCESS) {
-    std::cout << "zeInit failed";
-    exit(1);
-  }
+  return lzt::run_child([] {
+    ASSERT_ZE_RESULT_SUCCESS(zeInit(0));
 
-  for (auto driver : lzt::get_all_driver_handles()) {
-    auto devices = lzt::get_devices(driver);
+    // The parent counts the devices of the same driver.
+    const auto devices = lzt::get_devices(lzt::get_default_driver());
     EXPECT_FALSE(devices.empty());
-    std::vector<ze_pci_ext_properties_t> pciPropertiesVec(devices.size());
-    uint32_t count = 0U;
     for (auto device : devices) {
-      EXPECT_ZE_RESULT_SUCCESS(
-          zeDevicePciGetPropertiesExt(device, &pciPropertiesVec[count]));
-      std::cout << pciPropertiesVec[count].address.domain << ":"
-                << pciPropertiesVec[count].address.bus << ":"
-                << pciPropertiesVec[count].address.device << "."
-                << pciPropertiesVec[count].address.function << std::endl;
-      count++;
+      ze_pci_ext_properties_t pci_properties = {};
+      pci_properties.stype = ZE_STRUCTURE_TYPE_PCI_EXT_PROPERTIES;
+      const ze_result_t result =
+          zeDevicePciGetPropertiesExt(device, &pci_properties);
+      if (result == ZE_RESULT_ERROR_UNSUPPORTED_FEATURE) {
+        lzt::skip_child("zeDevicePciGetPropertiesExt is not supported");
+      }
+      ASSERT_ZE_RESULT_SUCCESS(result);
+      std::cout << pci_properties.address.domain << ":"
+                << pci_properties.address.bus << ":"
+                << pci_properties.address.device << "."
+                << pci_properties.address.function << std::endl;
     }
-    exit(0);
-  }
-
-  exit(1);
+  });
 }

@@ -7,22 +7,20 @@
  */
 
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 
 namespace lzt = level_zero_tests;
 
 int main(int argc, char **argv) {
-  ze_result_t result = zeInit(0);
-  if (result != ZE_RESULT_SUCCESS) {
-    std::cout << "zeInit failed";
-    exit(1);
-  }
+  return lzt::run_child([] {
+    ASSERT_ZE_RESULT_SUCCESS(zeInit(0));
 
-  const auto device_hierarchy = lzt::getenv("ZE_FLAT_DEVICE_HIERARCHY");
+    const auto device_hierarchy = lzt::getenv("ZE_FLAT_DEVICE_HIERARCHY");
 
-  for (auto driver : lzt::get_all_driver_handles()) {
-    auto devices = lzt::get_devices(driver);
+    // The parent counts the devices of the same driver.
+    const auto devices = lzt::get_devices(lzt::get_default_driver());
     EXPECT_FALSE(devices.empty());
     for (auto device : devices) {
       if (device_hierarchy) {
@@ -55,8 +53,5 @@ int main(int argc, char **argv) {
     }
     std::cout << "0"
               << ":" << devices.size() << std::endl;
-    exit(0);
-  }
-  std::cout << "1:0" << std::endl;
-  exit(1);
+  });
 }

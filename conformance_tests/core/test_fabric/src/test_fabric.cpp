@@ -6,19 +6,18 @@
  *
  */
 
-#include <boost/asio/io_context.hpp>
-
 #include "gtest/gtest.h"
 
 #include "utils/utils.hpp"
+#include "utils/utils_child.hpp"
+#include "utils/utils_process.hpp"
 #include "test_harness/test_harness.hpp"
 #include "logging/logging.hpp"
 
 #include <filesystem>
-#include <boost/process.hpp>
+#include <cstring>
 
 namespace fs = std::filesystem;
-namespace bp = boost::process::v2;
 
 #include <level_zero/ze_api.h>
 
@@ -77,13 +76,10 @@ LZT_TEST(
   fs::path helper_path(fs::current_path() / "fabric");
   fs::path helper =
       lzt::find_helper_executable("test_fabric_helper", {helper_path});
-  boost::asio::io_context io_ctx;
-  bp::process fabric_helper(io_ctx, helper.native(), {},
-                            bp::process_environment{child_env});
-
-  fabric_helper.wait();
-  const auto is_affinity_set_correctly = (fabric_helper.exit_code() == 0);
-  EXPECT_TRUE(is_affinity_set_correctly);
+  const auto fabric_helper =
+      lzt::run_process_with_timeout(helper, {}, {child_env});
+  LOG_INFO << "Helper output:\n" << fabric_helper.output;
+  lzt::expect_child_exit(fabric_helper);
 }
 
 LZT_TEST(

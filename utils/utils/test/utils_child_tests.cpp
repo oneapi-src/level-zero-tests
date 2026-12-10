@@ -118,6 +118,36 @@ LZT_TEST(ExpectChildExit, ReportsTheCallAndResultOfAZeCheck) {
       << message;
 }
 
+LZT_TEST(ExpectChildExit, ReportsTheCodeOfAnUnknownZeResult) {
+  ::testing::TestPartResultArray results;
+  EXPECT_FALSE(report(mode::ze_check_unknown_result, results));
+  ASSERT_EQ(results.size(), 1);
+  const std::string message = results.GetTestPartResult(0).message();
+  EXPECT_TRUE(contains(message, "api=zeUnknownResultCall result=2147483632 "))
+      << message;
+}
+
+LZT_TEST(ExpectChildExit, NamesAZeResultPrintedAsANumber) {
+  ::testing::TestPartResultArray results;
+  EXPECT_FALSE(report(mode::ze_check_numeric_result, results));
+  ASSERT_EQ(results.size(), 1);
+  const std::string message = results.GetTestPartResult(0).message();
+  EXPECT_TRUE(contains(message,
+                       "api=zeFailingCall result=ZE_RESULT_ERROR_DEVICE_LOST "))
+      << message;
+}
+
+LZT_TEST(ExpectChildExit, KeepsOnlyUsableResultCodes) {
+  ::testing::TestPartResultArray results;
+  EXPECT_FALSE(report(mode::ze_check_unusable_results, results));
+  ASSERT_EQ(results.size(), 1);
+  const auto lines = record_lines(results.GetTestPartResult(0).message());
+  ASSERT_EQ(lines.size(), 3);
+  EXPECT_TRUE(contains(lines[0], " result=-1 ")) << lines[0];
+  EXPECT_TRUE(contains(lines[1], " result=4294967295 ")) << lines[1];
+  EXPECT_TRUE(contains(lines[2], " result=- ")) << lines[2];
+}
+
 LZT_TEST(ExpectChildExit, ReportsAnUncaughtException) {
   ::testing::TestPartResultArray results;
   EXPECT_FALSE(report(mode::throws, results));

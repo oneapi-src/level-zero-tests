@@ -135,8 +135,6 @@ bool report_exit(int exit_code, bool timed_out, process_id_t pid,
   return false;
 }
 
-// EXPECT/ASSERT_ZE_RESULT_SUCCESS messages end with " --> <call>" after
-// gtest's "Which is: <value>".
 void parse_ze_check(const std::string &summary, failure_record &record) {
   const auto arrow = summary.rfind(" --> ");
   if (arrow == std::string::npos) {
@@ -146,12 +144,32 @@ void parse_ze_check(const std::string &summary, failure_record &record) {
   record.api = call.substr(0, call.find('('));
   const std::string which = "Which is: ";
   const auto value = summary.rfind(which, arrow);
-  if (value != std::string::npos) {
-    try {
-      const long long code = std::stoll(summary.substr(value + which.size()));
-      record.result = to_string(static_cast<ze_result_t>(code));
-    } catch (const std::exception &) {
+  if (value == std::string::npos) {
+    return;
+  }
+  const auto start = value + which.size();
+  const auto line = summary.substr(start, summary.find('\n', start) - start);
+  if (line.rfind("ZE_RESULT_", 0) == 0) {
+    record.result = line.substr(0, line.find(' '));
+    return;
+  }
+  // A number, or "Unknown ze_result_t value: <number>" from utils_string.
+  try {
+    const auto token = line.substr(line.find_last_of(' ') + 1);
+    std::size_t parsed = 0;
+    const long long code = std::stoll(token, &parsed);
+    if (parsed != token.size()) {
+      return;
     }
+    record.result = std::to_string(code);
+    // Casting a value outside the enum's range to ze_result_t is undefined.
+    if (code >= 0 && code <= ZE_RESULT_FORCE_UINT32) {
+      const std::string name = to_string(static_cast<ze_result_t>(code));
+      if (name.find(' ') == std::string::npos) {
+        record.result = name;
+      }
+    }
+  } catch (const std::exception &) {
   }
 }
 

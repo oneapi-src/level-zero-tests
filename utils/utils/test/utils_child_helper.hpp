@@ -15,6 +15,12 @@ inline constexpr const char *fails_then_skips = "fails_then_skips";
 inline constexpr const char *throws = "throws";
 inline constexpr const char *os_error = "os_error";
 inline constexpr const char *ze_check_fails = "ze_check_fails";
+inline constexpr const char *ze_check_unknown_result =
+    "ze_check_unknown_result";
+inline constexpr const char *ze_check_numeric_result =
+    "ze_check_numeric_result";
+inline constexpr const char *ze_check_unusable_results =
+    "ze_check_unusable_results";
 inline constexpr const char *many_failures = "many_failures";
 } // namespace mode
 
