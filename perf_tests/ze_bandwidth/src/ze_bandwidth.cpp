@@ -251,13 +251,13 @@ ZeBandwidth::ZeBandwidth() {
 ZeBandwidth::~ZeBandwidth() {
   if (!query_engines) {
     for (auto device_id : device_ids) {
-      if (device_id < command_list_verify.size() &&
-          command_list_verify[device_id]) {
-        benchmark->commandListDestroy(command_list_verify[device_id]);
+      if (device_id < command_list_setup.size() &&
+          command_list_setup[device_id]) {
+        benchmark->commandListDestroy(command_list_setup[device_id]);
       }
-      if (device_id < command_queue_verify.size() &&
-          command_queue_verify[device_id]) {
-        benchmark->commandQueueDestroy(command_queue_verify[device_id]);
+      if (device_id < command_queue_setup.size() &&
+          command_queue_setup[device_id]) {
+        benchmark->commandQueueDestroy(command_queue_setup[device_id]);
       }
     }
     for (auto device_id : device_ids) {
@@ -478,6 +478,39 @@ void ZeBandwidth::flush_host_buffer(const void *ptr, size_t size) {
   (void)ptr;
   (void)size;
 #endif
+}
+
+constexpr size_t device_fill_chunk = 64 * 1024 * 1024;
+
+// Every timed device buffer gets the ramp that -v writes, before any copy, so
+// a Device->Host copy never reads memory nothing wrote and moves the same data
+// with or without -v.
+void ZeBandwidth::allocate_device_buffer(uint32_t device_id, size_t size,
+                                         void **ptr) {
+  benchmark->memoryAlloc(device_id, size, ptr);
+  write_device_ramp(device_id, *ptr, size, false);
+}
+
+// The chunk is a multiple of the ramp period, so copying it to every chunk
+// offset writes one continuous ramp. A verified Host->Device destination gets
+// the complement, so a copy that never lands fails the check.
+void ZeBandwidth::write_device_ramp(uint32_t device_id, void *buffer,
+                                    size_t size, bool complement) {
+  const size_t chunk = std::min(size, device_fill_chunk);
+  void *staging = nullptr;
+  benchmark->memoryAllocHost(device_id, chunk, &staging);
+  unsigned char *staging_bytes = static_cast<unsigned char *>(staging);
+  for (size_t offset = 0; offset < chunk; offset++) {
+    staging_bytes[offset] =
+        static_cast<unsigned char>(complement ? ~offset : offset);
+  }
+
+  char *device_bytes = static_cast<char *>(buffer);
+  for (size_t offset = 0; offset < size; offset += chunk) {
+    run_setup_copy(device_id, device_bytes + offset, staging,
+                   std::min(chunk, size - offset));
+  }
+  benchmark->memoryFree(staging);
 }
 
 void ZeBandwidth::allocate_host_buffer_memory(uint32_t device_id, size_t size,
@@ -782,14 +815,14 @@ void ZeBandwidth::write_results(size_t buffer_size, long double total_bandwidth,
 }
 
 //---------------------------------------------------------------------
-// Stages one copy through the verification bundle of the device that owns the
-// memory. Every verification path goes through here, so none of them can end
-// up issuing a copy on another device's engine.
+// Stages one copy through the setup bundle of the device that owns the
+// memory. Every setup and verification copy goes through here, so none of
+// them can end up issuing a copy on another device's engine.
 //---------------------------------------------------------------------
-void ZeBandwidth::run_verify_copy(uint32_t device_id, void *destination,
-                                  void *source, size_t bytes) {
-  ze_command_list_handle_t list = command_list_verify[device_id];
-  ze_command_queue_handle_t queue = command_queue_verify[device_id];
+void ZeBandwidth::run_setup_copy(uint32_t device_id, void *destination,
+                                 void *source, size_t bytes) {
+  ze_command_list_handle_t list = command_list_setup[device_id];
+  ze_command_queue_handle_t queue = command_queue_setup[device_id];
 
   SUCCESS_OR_TERMINATE(zeCommandListAppendMemoryCopy(
       list, destination, source, bytes, nullptr, 0, nullptr));
@@ -968,7 +1001,7 @@ void ZeBandwidth::copy_fill_pattern(size_t size,
       std::memcpy(source_buffer[device_id], pattern, size);
       flush_host_buffer(source_buffer[device_id], size);
     } else {
-      run_verify_copy(device_id, source_buffer[device_id], pattern, size);
+      run_setup_copy(device_id, source_buffer[device_id], pattern, size);
     }
   }
 }
@@ -981,7 +1014,7 @@ void ZeBandwidth::copy_check_pattern(size_t size,
   for (auto device_id : device_ids) {
     void *readback = nullptr;
     benchmark->memoryAllocHost(device_id, size, &readback);
-    run_verify_copy(device_id, readback, destination_buffer[device_id], size);
+    run_setup_copy(device_id, readback, destination_buffer[device_id], size);
 
     const char *readback_char = static_cast<const char *>(readback);
     const char *pattern = static_cast<const char *>(verify_pattern[device_id]);
@@ -1307,13 +1340,16 @@ void ZeBandwidth::test_host2device(void) {
     }
 
     for (auto device_id : device_ids) {
-      benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
+      allocate_device_buffer(device_id, size, &device_buffers[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
     }
 
     std::vector<void *> verify_pattern(benchmark->_devices.size(), nullptr);
     if (verify) {
       copy_fill_pattern(size, host_buffers, true, verify_pattern);
+      for (auto device_id : device_ids) {
+        write_device_ramp(device_id, device_buffers[device_id], size, true);
+      }
     }
 
     for (uint32_t sample = 0; sample < number_samples; sample++) {
@@ -1380,7 +1416,7 @@ void ZeBandwidth::test_device2host(void) {
     }
 
     for (auto device_id : device_ids) {
-      benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
+      allocate_device_buffer(device_id, size, &device_buffers[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
     }
 
@@ -1533,9 +1569,9 @@ void ZeBandwidth::test_bidir(void) {
     std::vector<long double> total_time_nsec(number_samples, 0.0L);
 
     for (auto device_id : device_ids) {
-      benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
+      allocate_device_buffer(device_id, size, &device_buffers[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
-      benchmark->memoryAlloc(device_id, size, &device_buffers_bidir[device_id]);
+      allocate_device_buffer(device_id, size, &device_buffers_bidir[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers_bidir[device_id]);
     }
 
@@ -1630,9 +1666,9 @@ void ZeBandwidth::test_bidir_measured(bool measure_h2d) {
     long double total_time_nsec = 0;
 
     for (auto device_id : device_ids) {
-      benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
+      allocate_device_buffer(device_id, size, &device_buffers[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
-      benchmark->memoryAlloc(device_id, size_interference,
+      allocate_device_buffer(device_id, size_interference,
                              &device_buffers_bidir[device_id]);
       allocate_host_buffer(device_id, size_interference,
                            &host_buffers_bidir[device_id]);
@@ -2216,15 +2252,12 @@ void ZeBandwidth::ze_bandwidth_query_engines() {
 
   print_host_placement();
 
-  if (verify) {
-    command_queue_verify.resize(benchmark->_devices.size());
-    command_list_verify.resize(benchmark->_devices.size());
-    for (auto device_id : device_ids) {
-      benchmark->commandQueueCreate(device_id, 0, 0,
-                                    &command_queue_verify[device_id]);
-      benchmark->commandListCreate(device_id, 0,
-                                   &command_list_verify[device_id]);
-    }
+  command_queue_setup.resize(benchmark->_devices.size());
+  command_list_setup.resize(benchmark->_devices.size());
+  for (auto device_id : device_ids) {
+    benchmark->commandQueueCreate(device_id, 0, 0,
+                                  &command_queue_setup[device_id]);
+    benchmark->commandListCreate(device_id, 0, &command_list_setup[device_id]);
   }
 
   // The measurement events live in their own pool because requesting kernel

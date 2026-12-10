@@ -367,7 +367,7 @@ void ZeBandwidth::kernel_fill_pattern(uint32_t device_id, void *buffer,
     staging_bytes[offset] = static_cast<unsigned char>(offset);
   }
 
-  run_verify_copy(device_id, buffer, staging, bytes);
+  run_setup_copy(device_id, buffer, staging, bytes);
 
   benchmark->memoryFree(staging);
 }
@@ -392,7 +392,7 @@ void ZeBandwidth::kernel_fill_split_patterns(uint32_t device_id,
   }
   flush_host_buffer(host_buffer, bytes);
 
-  run_verify_copy(device_id, device_buffer, staging, bytes);
+  run_setup_copy(device_id, device_buffer, staging, bytes);
 
   benchmark->memoryFree(staging);
 }
@@ -404,7 +404,7 @@ void ZeBandwidth::kernel_check_pattern(uint32_t device_id, void *buffer,
 
   benchmark->memoryAllocHost(device_id, bytes, &staging);
 
-  run_verify_copy(device_id, staging, buffer, bytes);
+  run_setup_copy(device_id, staging, buffer, bytes);
 
   const unsigned char *staging_bytes =
       static_cast<const unsigned char *>(staging);
@@ -437,7 +437,7 @@ void ZeBandwidth::kernel_verify_split(size_t bytes_moved, void *host_buffer,
 
   benchmark->memoryAllocHost(device_id, bytes_moved, &readback);
 
-  run_verify_copy(device_id, readback, device_buffer, bytes_moved);
+  run_setup_copy(device_id, readback, device_buffer, bytes_moved);
 
   const unsigned char *host_bytes =
       static_cast<const unsigned char *>(host_buffer);
@@ -485,11 +485,12 @@ void ZeBandwidth::test_host2device_kernel(void) {
       size_t bytes_moved = 0;
       std::vector<long double> sample_time_nsec(number_samples, 0.0L);
 
-      benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
+      allocate_device_buffer(device_id, size, &device_buffers[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
 
       if (verify) {
         kernel_fill_pattern(device_id, host_buffers[device_id], size, true);
+        write_device_ramp(device_id, device_buffers[device_id], size, true);
       }
 
       for (uint32_t sample = 0; sample < number_samples; sample++) {
@@ -546,7 +547,7 @@ void ZeBandwidth::test_device2host_kernel(void) {
       size_t bytes_moved = 0;
       std::vector<long double> sample_time_nsec(number_samples, 0.0L);
 
-      benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
+      allocate_device_buffer(device_id, size, &device_buffers[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
 
       if (verify) {
@@ -648,7 +649,7 @@ void ZeBandwidth::test_bidir_kernel(void) {
         continue;
       }
 
-      benchmark->memoryAlloc(device_id, size, &device_buffers[device_id]);
+      allocate_device_buffer(device_id, size, &device_buffers[device_id]);
       allocate_host_buffer(device_id, size, &host_buffers[device_id]);
 
       if (verify) {

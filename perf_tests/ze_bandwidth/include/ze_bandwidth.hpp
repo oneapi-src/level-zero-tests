@@ -167,6 +167,9 @@ private:
   void note_shared_context_placement(void);
   void print_host_placement(void);
   void allocate_host_buffer(uint32_t device_id, size_t size, void **ptr);
+  void allocate_device_buffer(uint32_t device_id, size_t size, void **ptr);
+  void write_device_ramp(uint32_t device_id, void *buffer, size_t size,
+                         bool complement);
   void allocate_host_buffer_memory(uint32_t device_id, size_t size, void **ptr);
   static void flush_host_buffer(const void *ptr, size_t size);
   void free_host_buffer(void *ptr);
@@ -297,11 +300,11 @@ private:
                         const char *extra_label, const char *direction_label);
 
   // One bundle per device: a copy is issued on the queue of the device that
-  // owns the memory, so verification works for any device in -d, not only 0.
-  std::vector<ze_command_queue_handle_t> command_queue_verify{};
-  std::vector<ze_command_list_handle_t> command_list_verify{};
-  void run_verify_copy(uint32_t device_id, void *destination, void *source,
-                       size_t bytes);
+  // owns the memory, so setup and verification work for any device in -d.
+  std::vector<ze_command_queue_handle_t> command_queue_setup{};
+  std::vector<ze_command_list_handle_t> command_list_setup{};
+  void run_setup_copy(uint32_t device_id, void *destination, void *source,
+                      size_t bytes);
   std::vector<ze_command_queue_group_properties_t> queueProperties;
 
   // NUMA node the host buffers of each device come from, empty when the

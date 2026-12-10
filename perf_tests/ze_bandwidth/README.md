@@ -173,10 +173,14 @@ Notes on the table:
   any copy, so a Host->Device copy never reads memory nothing wrote. The buffer
   is then flushed from the CPU caches (x86 hosts), so the copies read it from
   memory on every host.
+* Every timed device buffer gets the byte ramp that `-v` writes, through one
+  copy before any timed copy, so a Device->Host copy never reads memory
+  nothing wrote and moves the same data with or without `-v`.
 * `-v` writes a known pattern into the source before the timed copies and
   checks the destination after them, so `-i`, `-w` and `--samples` apply as in
   an unverified run. A host source gets the pattern from the CPU and is flushed
-  from the CPU caches, as in an unverified run.
+  from the CPU caches, as in an unverified run. A device destination first
+  gets the pattern's complement, so a copy that never lands fails the check.
 * `-v` is accepted but not acted on by `bidir`, `bidir_h2d` and `bidir_d2h`;
   the run prints a note saying so.
 * `--useEvents` reports an extra column only where a second timed operation

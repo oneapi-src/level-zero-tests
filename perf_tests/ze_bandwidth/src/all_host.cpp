@@ -34,13 +34,13 @@ void ZeBandwidth::allocate_all_host_buffers(size_t size, uint32_t target,
   for (auto device_id : device_ids) {
     const size_t device_size = (device_id == target) ? size : 2 * size;
 
-    benchmark->memoryAlloc(device_id, device_size, &device_buffers[device_id]);
+    allocate_device_buffer(device_id, device_size, &device_buffers[device_id]);
     allocate_host_buffer(device_id, device_size, &host_buffers[device_id]);
 
     if (second_pair) {
       // The opposite direction always interferes, so it is never the measured
       // copy and always runs at the larger size.
-      benchmark->memoryAlloc(device_id, 2 * size,
+      allocate_device_buffer(device_id, 2 * size,
                              &device_buffers_bidir[device_id]);
       allocate_host_buffer(device_id, 2 * size, &host_buffers_bidir[device_id]);
     }
@@ -188,6 +188,9 @@ void ZeBandwidth::test_all_host(void) {
                               source_is_host ? host_buffers[target]
                                              : device_buffers[target],
                               size, source_is_host);
+          if (source_is_host) {
+            write_device_ramp(target, device_buffers[target], size, true);
+          }
         }
       }
 
