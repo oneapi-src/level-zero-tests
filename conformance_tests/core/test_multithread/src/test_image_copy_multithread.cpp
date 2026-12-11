@@ -82,26 +82,29 @@ void image_copy_thread(const ze_command_queue_handle_t &command_queue) {
   uint32_t wdth = to_u32(img_desc.width), hght = to_u32(img_desc.height);
   lzt::ImagePNG32Bit src_img(wdth, hght), dst_img(wdth, hght);
 
-  for (int i = 0; i < thread_iters; i++) {
-
-    lzt::write_image_data_pattern(src_img, 1);
-    lzt::append_image_copy_from_mem(command_list, image1, src_img.raw_data(),
-                                    nullptr);
-
-    lzt::append_barrier(command_list);
-    lzt::append_image_copy(command_list, image2, image1, nullptr);
-    lzt::append_barrier(command_list);
-    lzt::append_image_copy_to_mem(command_list, dst_img.raw_data(), image2,
+  lzt::append_image_copy_from_mem(command_list, image1, src_img.raw_data(),
                                   nullptr);
-    lzt::append_barrier(command_list);
+  lzt::append_barrier(command_list);
+  lzt::append_image_copy(command_list, image2, image1, nullptr);
+  lzt::append_barrier(command_list);
+  lzt::append_image_copy_to_mem(command_list, dst_img.raw_data(), image2,
+                                nullptr);
+  lzt::append_barrier(command_list);
+  lzt::close_command_list(command_list);
 
-    lzt::close_command_list(command_list);
+  for (int i = 0; i < thread_iters; i++) {
+    lzt::write_image_data_pattern(src_img, static_cast<int8_t>(i % 2 ? 1 : -1));
+    memset(dst_img.raw_data(), 0, dst_img.size_in_bytes());
+
     lzt::execute_command_lists(command_queue, 1, &command_list, nullptr);
     lzt::synchronize(command_queue, UINT64_MAX);
-    lzt::reset_command_list(command_list);
 
-    ASSERT_EQ(0, memcmp(src_img.raw_data(), dst_img.raw_data(),
-                        src_img.size_in_bytes()));
+    const int result =
+        memcmp(src_img.raw_data(), dst_img.raw_data(), src_img.size_in_bytes());
+    EXPECT_EQ(0, result);
+    if (result != 0) {
+      break;
+    }
   }
 
   lzt::destroy_ze_image(image1);
