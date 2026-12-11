@@ -952,6 +952,86 @@ LZT_TEST_P(
   lzt::destroy_event(event);
 }
 
+LZT_TEST_P(
+    EventMappedTimestampProfilingTests,
+    GivenEventMappedTimestampWhenCommandCompletesThenSynchronizedTimestampsAreBetweenHostTimestamps) {
+  const ze_device_handle_t device =
+      lzt::get_default_device(lzt::get_default_driver());
+  ze_event_query_kernel_timestamps_ext_properties_t timestamp_properties{
+      ZE_STRUCTURE_TYPE_EVENT_QUERY_KERNEL_TIMESTAMPS_EXT_PROPERTIES, nullptr};
+  lzt::get_device_properties(device, ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES,
+                             &timestamp_properties);
+  uint64_t host_timestamp = 0u;
+  uint64_t device_timestamp = 0u;
+  if ((timestamp_properties.flags &
+       ZE_EVENT_QUERY_KERNEL_TIMESTAMPS_EXT_FLAG_SYNCHRONIZED) == 0 ||
+      zeDeviceGetGlobalTimestamps(device, &host_timestamp, &device_timestamp) ==
+          ZE_RESULT_ERROR_UNSUPPORTED_FEATURE) {
+    GTEST_SKIP() << "Device does not support both synchronized and global "
+                    "timestamps";
+  }
+
+  ze_event_handle_t event = lzt::create_event(ep, event_desc);
+  const size_t buff_size = elems_nb * sizeof(int);
+  const int addval = 0x11223344;
+  constexpr uint32_t iterations = 2u;
+
+  auto cmd_bundle = lzt::create_command_bundle(context, device, mode);
+  ze_module_handle_t module =
+      lzt::create_module(context, device, "profile_add.spv");
+  ze_kernel_handle_t kernel =
+      lzt::create_function(module, "profile_add_constant");
+  lzt::set_group_size(kernel, 1, 1, 1);
+  lzt::set_argument_value(kernel, 0, sizeof(src_buffer), &src_buffer);
+  lzt::set_argument_value(kernel, 1, sizeof(dst_buffer), &dst_buffer);
+  lzt::set_argument_value(kernel, 2, sizeof(addval), &addval);
+
+  for (const bool use_copy : {false, true}) {
+    for (uint32_t iteration = 0u; iteration < iterations; iteration++) {
+      LOG_INFO << (use_copy ? "memory copy" : "kernel") << " iteration "
+               << iteration;
+
+      const uint64_t host_before =
+          std::get<0>(lzt::get_global_timestamps(device));
+      if (use_copy) {
+        lzt::append_memory_copy(cmd_bundle.record_list(), dst_buffer,
+                                src_buffer, buff_size, event);
+      } else {
+        lzt::append_launch_function(cmd_bundle.record_list(), kernel, &args,
+                                    event, 0, nullptr);
+      }
+      lzt::execute_and_sync_command_bundle(
+          cmd_bundle, std::numeric_limits<uint64_t>::max());
+      lzt::event_host_synchronize(event, std::numeric_limits<uint64_t>::max());
+      const uint64_t host_after =
+          std::get<0>(lzt::get_global_timestamps(device));
+
+      std::vector<ze_kernel_timestamp_result_t> kernel_timestamp_buffer;
+      std::vector<ze_synchronized_timestamp_result_ext_t>
+          synchronized_timestamp_buffer;
+      lzt::get_event_kernel_timestamps_from_mapped_timestamp_event(
+          event, device, kernel_timestamp_buffer,
+          synchronized_timestamp_buffer);
+      for (const auto &synchronized_ts : synchronized_timestamp_buffer) {
+        const auto &global_ts = synchronized_ts.global;
+        EXPECT_LE(host_before, global_ts.kernelStart);
+        EXPECT_LE(global_ts.kernelStart, global_ts.kernelEnd);
+        EXPECT_LE(global_ts.kernelEnd, host_after);
+        EXPECT_LE(synchronized_ts.context.kernelStart,
+                  synchronized_ts.context.kernelEnd);
+      }
+
+      lzt::event_host_reset(event);
+      lzt::reset_command_bundle(cmd_bundle);
+    }
+  }
+
+  lzt::destroy_function(kernel);
+  lzt::destroy_module(module);
+  lzt::destroy_command_bundle(cmd_bundle);
+  lzt::destroy_event(event);
+}
+
 INSTANTIATE_TEST_SUITE_P(VerifyEventMappedTimestampProfilingTests,
                          EventMappedTimestampProfilingTests,
                          ::testing::Values(lzt::command_list_mode_t::immediate,
