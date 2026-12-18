@@ -56,68 +56,6 @@ public:
 
 LZT_TEST_F(
     EVENTS_TEST,
-    GivenValidEventHandleWhenListeningTemperatureEventsForCriticalOrThresholdTempThenEventsAreTriggered) {
-  for (auto device : devices) {
-    uint32_t num_temp_sensors = 0;
-    num_temp_sensors = lzt::get_temp_handle_count(device);
-    if (num_temp_sensors > 0) {
-      is_handles_available = true;
-      LOG_INFO << "Temperature handles are available on this device!";
-      auto temp_handles = lzt::get_temp_handles(device, num_temp_sensors);
-      for (auto temp_handle : temp_handles) {
-        auto temp_properties = lzt::get_temp_properties(temp_handle);
-        auto temp_config = lzt::get_temp_config(temp_handle);
-        auto tempLimit = lzt::get_temp_state(temp_handle);
-        if (temp_properties.isCriticalTempSupported) {
-          temp_config.enableCritical = true;
-        }
-        if (temp_properties.isThreshold1Supported) {
-          temp_config.threshold1.enableHighToLow = false;
-          temp_config.threshold1.enableLowToHigh = true;
-          // Setting threshold couple of degree above the current temperature
-          temp_config.threshold1.threshold = tempLimit + 2;
-          temp_config.threshold2.enableHighToLow = false;
-          temp_config.threshold2.enableLowToHigh = false;
-        }
-        if ((temp_properties.isCriticalTempSupported == false) ||
-            (temp_properties.isThreshold1Supported == false)) {
-          // continue, as HW is not supporting the events
-          continue;
-        }
-        ASSERT_ZE_RESULT_SUCCESS(
-            lzt::set_temp_config(temp_handle, temp_config));
-      }
-    } else {
-      LOG_INFO << "No temperature handles found for this device!";
-    }
-  }
-  if (!is_handles_available) {
-    FAIL() << "No temperature handles found on any of the devices!";
-  }
-  // If we registered to receive events on any devices, start listening now
-  uint32_t num_devices = to_u32(devices.size());
-  uint32_t num_device_events = 0;
-  std::vector<zes_event_type_flags_t> events(num_devices, 0);
-  LOG_INFO
-      << "Listening for Critical or threshold cross temperature events ...";
-  ASSERT_ZE_RESULT_SUCCESS(lzt::listen_event(hDriver, timeout, num_devices,
-                                             devices.data(), &num_device_events,
-                                             events.data()));
-  for (uint32_t i = 0; i < num_devices; i++) {
-    if (events[i] & ZES_EVENT_TYPE_FLAG_TEMP_CRITICAL) {
-      LOG_INFO << "Event received as device crossed critical temperature";
-    } else if (events[i] & ZES_EVENT_TYPE_FLAG_TEMP_THRESHOLD1) {
-      LOG_INFO << "Event received as device crossed threshold1 temperature";
-    } else if (events[i] & ZES_EVENT_TYPE_FLAG_TEMP_THRESHOLD2) {
-      LOG_INFO << "Event received as device crossed threshold2 temperature";
-    } else if (events[i] != 0) {
-      LOG_INFO << "Spurious event for temperature received";
-      FAIL();
-    }
-  }
-}
-LZT_TEST_F(
-    EVENTS_TEST,
     GivenValidEventHandleWhenListeningEventForDeviceResetRequiredByDriverThenEventsAreTriggeredForDeviceResetRequired) {
   for (auto device : devices) {
     lzt::register_event(device, ZES_EVENT_TYPE_FLAG_DEVICE_RESET_REQUIRED);

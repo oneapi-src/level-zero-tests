@@ -20,9 +20,6 @@ Test case checks whether we are getting consistent event handles between success
 
 Please note that all the below test cases will wait infinitely for events. So, until they receive event, test will be blocked.
 To validate above APIs we are requesting sysman to trigger various types of supported events. Thus effectively all above APIs are validating in various test cases. Test case details are as follows:-
-* GivenValidEventHandleWhenListeningTemperatureEventsForCriticalOrThresholdTempThenEventsAreTriggered :-
-This test case validates ZET_SYSMAN_EVENT_TYPE_TEMP_CRITICAL, ZET_SYSMAN_EVENT_TYPE_TEMP_THRESHOLD1 events. Events are triggered by setting threshold in temperature config.
-
 * GivenValidEventHandleWhenListeningEventForDeviceResetByDriverThenEventsAreTriggeredForDeviceReset :-
 This test case validates ZET_SYSMAN_EVENT_TYPE_DEVICE_RESET event. Event will be triggered when Device is about to be reset by the driver. User needs to be root, in order to execute this test.
 

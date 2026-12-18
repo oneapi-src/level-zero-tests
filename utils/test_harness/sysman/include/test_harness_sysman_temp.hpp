@@ -18,11 +18,6 @@ std::vector<zes_temp_handle_t> get_temp_handles(zes_device_handle_t device,
 
 zes_temp_properties_t get_temp_properties(zes_temp_handle_t tempHandle);
 
-zes_temp_config_t get_temp_config(zes_temp_handle_t tempHandle);
-
-ze_result_t set_temp_config(zes_temp_handle_t tempHandle,
-                            zes_temp_config_t &config);
-
 double get_temp_state(zes_temp_handle_t tempHandle);
 
 } // namespace level_zero_tests

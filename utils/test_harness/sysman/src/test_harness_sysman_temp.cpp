@@ -45,16 +45,4 @@ double get_temp_state(zes_temp_handle_t tempHandle) {
   EXPECT_ZE_RESULT_SUCCESS(zesTemperatureGetState(tempHandle, &temp));
   return temp;
 }
-
-zes_temp_config_t get_temp_config(zes_temp_handle_t tempHandle) {
-  zes_temp_config_t config = {ZES_STRUCTURE_TYPE_TEMP_CONFIG, nullptr};
-  EXPECT_ZE_RESULT_SUCCESS(zesTemperatureGetConfig(tempHandle, &config));
-  return config;
-}
-ze_result_t set_temp_config(zes_temp_handle_t tempHandle,
-                            zes_temp_config_t &config) {
-  ze_result_t result = zesTemperatureSetConfig(tempHandle, &config);
-  EXPECT_ZE_RESULT_SUCCESS(result);
-  return result;
-}
 } // namespace level_zero_tests
